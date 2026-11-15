@@ -362,7 +362,8 @@ class MorePage(QWidget):
 
         row = QHBoxLayout()
         row.setSpacing(14)
-        row.addWidget(self._primary_btn("检查更新", self.main._check_update))
+        row.addWidget(self._primary_btn("检查更新",
+                                        lambda: self.main._check_update(manual=True)))
         self.chk_auto_update = QCheckBox("启动时自动检查更新")
         self.chk_auto_update.setCursor(Qt.PointingHandCursor)
         self.chk_auto_update.setChecked(bool(self.main.settings.get("auto_check_update", True)))

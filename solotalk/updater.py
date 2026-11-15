@@ -22,6 +22,8 @@ class UpdateChecker(QThread):
     """按顺序尝试各更新源，发现新版本时发出 update_available 信号。"""
 
     update_available = pyqtSignal(dict)
+    no_update = pyqtSignal()        # 已是最新（手动检查时给提示）
+    check_failed = pyqtSignal(str)  # 所有源不可用 / 解析失败（手动检查时给提示）
 
     def run(self):
         data = None
@@ -44,10 +46,12 @@ class UpdateChecker(QThread):
             except Exception as e:
                 print(f"[UPDATE] 该源不可用: {url} ({e})")
         if data is None:
+            self.check_failed.emit("无法连接更新服务器（所有更新源均不可用）")
             return
         try:
             info = data.get(CHANNEL, data.get("desktop", {}))
             if not info:
+                self.check_failed.emit(f"更新信息缺少 {CHANNEL} 通道")
                 return
             latest = str(info.get("version", ""))
             if latest and self._is_newer(latest, APP_VERSION):
@@ -56,8 +60,11 @@ class UpdateChecker(QThread):
                     "notes": info.get("notes", ""),
                     "url": info.get("url", ""),
                 })
+            else:
+                self.no_update.emit()
         except Exception as e:
             print(f"[UPDATE] 解析失败: {e}")
+            self.check_failed.emit(f"解析更新信息失败：{e}")
 
     @staticmethod
     def _is_newer(latest, current):

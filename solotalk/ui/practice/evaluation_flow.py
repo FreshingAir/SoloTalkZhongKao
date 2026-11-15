@@ -45,8 +45,10 @@ class EvaluationMixin:
 
     def _perform_evaluation(self, vosk_model):
         self.session.evaluation = evaluate_recordings(self.session, self.pkg, vosk_model)
+        # 专项训练只按选中篇目计分（分母同步缩小），练习/模考仍为整卷分制
+        parts = sorted(self.selected_parts) if self.mode == "special" else None
         self.session.evaluation["scores"] = compute_scores(
-            self.session.evaluation, self.scheme_key)
+            self.session.evaluation, self.scheme_key, parts)
 
     def _save_history(self):
         """把本次结果写入 history/history_*.json，并复制思维导图副本。"""
@@ -55,6 +57,10 @@ class EvaluationMixin:
             "package": self.pkg.meta.get("name", ""),
             "timestamp": self.session.timestamp.isoformat(),
             "scheme_key": self.scheme_key,
+            # 练习 / 模考 / 专项训练（专项额外记录选中篇目，详情按篇目过滤）
+            "mode": self.mode,
+            "parts": (sorted(self.selected_parts)
+                      if self.mode == "special" else None),
             "recordings": {
                 "partA": self.session.partA_recording,
                 "partB_secA": self.session.partB_secA_recordings,

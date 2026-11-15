@@ -59,7 +59,7 @@ class EditorPage(QWidget):
         title_row.addWidget(t)
         title_row.addStretch(1)
         btn_new = self._btn("新建", self.new_package)
-        btn_open = self._btn("打开 .solo", self.open_package)
+        btn_open = self._btn("打开题目包", self.open_package)
         btn_save = self._primary("保存", self.save_package)
         btn_back = self._btn("返回主页", lambda: self.main.go_to(self.main.home_page))
         title_row.addWidget(btn_new)
@@ -151,7 +151,10 @@ class EditorPage(QWidget):
         self.partC_widget.refresh()
 
     def open_package(self):
-        path, _ = QFileDialog.getOpenFileName(self, "打开 .solo 文件", "", "SoloTalk 文件 (*.solo)")
+        """打开题目包：.solo 与 .zip 本质都是 zip，统一按 zip 解析。"""
+        path, _ = QFileDialog.getOpenFileName(
+            self, "打开题目包", "",
+            "全部题目包 (*.solo *.zip);;SoloTalk 题目包 (*.solo);;ZIP 压缩包 (*.zip)")
         if path:
             try:
                 with zipfile.ZipFile(path, 'r') as zf:
@@ -180,10 +183,17 @@ class EditorPage(QWidget):
                 notify(self, "打开失败", f"无法打开题目包：{e}", icon=ICON_WARN)
 
     def save_package(self):
-        """把界面内容写回 pkg 并打包成 .solo（zip：data.json + 音频 + 思维导图）。"""
-        path, _ = QFileDialog.getSaveFileName(self, "保存 .solo 文件", "", "SoloTalk 文件 (*.solo)")
+        """把界面内容写回 pkg 并打包（zip：data.json + 音频 + 思维导图）。
+
+        支持 .solo 与 .zip 两种后缀：未写后缀时按所选类型补全，默认 .solo。
+        """
+        path, selected = QFileDialog.getSaveFileName(
+            self, "保存题目包", "",
+            "SoloTalk 题目包 (*.solo);;ZIP 压缩包 (*.zip)")
         if not path:
             return
+        if not os.path.splitext(path)[1]:
+            path += ".zip" if "zip" in (selected or "").lower() else ".solo"
         self.pkg.meta["name"] = self.name_edit.text() or "Untitled"
         self.pkg.meta["author"] = ("匿名" if self.anonymous_check.isChecked()
                                    else self.author_edit.text())

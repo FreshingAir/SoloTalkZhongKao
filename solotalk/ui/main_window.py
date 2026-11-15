@@ -15,9 +15,9 @@ from .history_page import HistoryPage
 from .home_page import HomePage
 from .more_page import MorePage
 from .practice import PracticePage
-from .theme import (ACCENT_DEEP, BG_BOT, BG_TOP, BD, ICON_INFO, SETTINGS_FONT_KEY,
-                    SUB, TEXT, bind_font, secondary_button, set_ui_font_choice,
-                    svg_pixmap)
+from .theme import (ACCENT_DEEP, BG_BOT, BG_TOP, BD, ICON_INFO, ICON_OK, ICON_WARN,
+                    SETTINGS_FONT_KEY, SUB, TEXT, bind_font, notify,
+                    secondary_button, set_ui_font_choice, svg_pixmap)
 
 
 class MainWindow(QMainWindow):
@@ -89,12 +89,36 @@ class MainWindow(QMainWindow):
 
     def _check_update(self, manual=False):
         if getattr(self, "_updater", None) and self._updater.isRunning():
+            if manual:
+                self._updater_manual = True
             return
+        self._updater_manual = bool(manual)
         self._updater = UpdateChecker()
         self._updater.update_available.connect(self.show_update_dialog)
+        self._updater.no_update.connect(self._on_update_none)
+        self._updater.check_failed.connect(self._on_update_failed)
         self._updater.start()
 
+    def _on_update_none(self):
+        """已是最新：仅手动检查时给反馈，启动自动检查保持静默。"""
+        if not getattr(self, "_updater_manual", False):
+            return
+        self._updater_manual = False
+        notify(self, "检查更新",
+               f"当前已是最新版本 SoloTalk 中考版 {APP_VERSION}。",
+               informative="发现新版本时会提示你前往发布页手动下载。",
+               icon=ICON_OK)
+
+    def _on_update_failed(self, message):
+        """检查失败：仅手动检查时给反馈。"""
+        if not getattr(self, "_updater_manual", False):
+            return
+        self._updater_manual = False
+        notify(self, "检查更新失败", message or "无法获取更新信息",
+               informative="请检查网络连接后重试。", icon=ICON_WARN)
+
     def show_update_dialog(self, info):
+        self._updater_manual = False
         dlg = QDialog(self)
         dlg.setWindowTitle("发现新版本")
         dlg.setWindowFlags(dlg.windowFlags() & ~Qt.WindowContextHelpButtonHint)

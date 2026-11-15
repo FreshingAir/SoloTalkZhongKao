@@ -42,6 +42,11 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
     signal_tts_file_ready = pyqtSignal(str, int)
     signal_finished = pyqtSignal()
 
+    # 模式中文名 / 篇目顺序与字母映射（专项训练用）
+    _MODE_TEXT = {"practice": "练习", "exam": "模考", "special": "专项训练"}
+    _PART_ORDER = ("partA", "partB", "partC")
+    _PART_LETTER = {"partA": "A", "partB": "B", "partC": "C"}
+
     def __init__(self, main_window):
         super().__init__()
         self.main = main_window
@@ -73,6 +78,7 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
         self._navigating = False
         self._exam_active = False
         self.mode = "practice"
+        self.selected_parts = {"A", "B", "C"}   # 专项训练选中的篇目；其它模式恒为全选
         self._win_key_blocker = None
         self._fullscreen = False
         self._vlc_parent_hwnd = None
@@ -311,7 +317,7 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
         self._stop_video()
         self._hide_mindmap()
         self.text_display.show()
-        self.main_label.setText("准备开始" + ("模考" if self.mode == "exam" else "练习"))
+        self.main_label.setText("准备开始" + self._mode_text())
         self.sub_label.setText("")
         self.text_display.clear()
         self.start_btn.setEnabled(True)
@@ -387,12 +393,33 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
         self._update_skip_label()
 
     # ---------- 开始考试 ----------
-    def set_mode(self, mode):
+    def _mode_text(self):
+        """当前模式中文名（练习 / 模考 / 专项训练）。"""
+        return self._MODE_TEXT.get(self.mode, "练习")
+
+    def set_mode(self, mode, parts=None):
+        """设置模式：
+        - practice 练习：可跳过 / 上一步，开头试音也能跳过；
+        - exam     模考：全屏、不可跳过 / 上一步、试音不能跳过；
+        - special  专项训练：可跳过 / 上一步，免试音，只跑 parts 选中的篇目。
+        """
         self.mode = mode
-        self.start_btn.setText("开始练习" if mode == "practice" else "开始模考")
-        self.mode_label.setText("练习模式" if mode == "practice" else "模考模式")
-        self.mode_label.setStyleSheet(
-            f"color:{TEXT if mode == 'practice' else '#8a6d1f'};")
+        if mode == "special":
+            self.selected_parts = set(parts or []) or {"A", "B", "C"}
+        else:
+            self.selected_parts = {"A", "B", "C"}
+        if mode == "exam":
+            self.start_btn.setText("开始模考")
+            self.mode_label.setText("模考模式")
+            self.mode_label.setStyleSheet("color:#8a6d1f;")
+        elif mode == "special":
+            self.start_btn.setText("开始专项训练")
+            self.mode_label.setText("专项训练")
+            self.mode_label.setStyleSheet(f"color:{ACCENT_DEEP};")
+        else:
+            self.start_btn.setText("开始练习")
+            self.mode_label.setText("练习模式")
+            self.mode_label.setStyleSheet(f"color:{TEXT};")
         try:
             pkg = self.main.current_package
             self.scheme_label.setText(
@@ -400,6 +427,41 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
         except Exception:
             pass
         self._reset_page_state()
+
+    # ---------- 专项训练：篇目选择与流转 ----------
+    def _parts_key(self):
+        """选中篇目的紧凑键（如 'AB'），用于进度文件名区分不同组合。"""
+        return "".join(sorted(self.selected_parts)) or "none"
+
+    def _phase_selected(self, phase):
+        """该阶段（partA/partB/partC）是否在本次训练范围内。"""
+        if self.mode != "special":
+            return True
+        return self._PART_LETTER.get(phase, "") in self.selected_parts
+
+    def _start_part_phase(self, phase):
+        {"partA": self._run_part_a,
+         "partB": self._run_part_b,
+         "partC": self._run_part_c}[phase]()
+
+    def _start_first_selected_part(self):
+        for phase in self._PART_ORDER:
+            if self._phase_selected(phase):
+                self._start_part_phase(phase)
+                return
+        self.signal_finished.emit()
+
+    def _advance_after_part(self, phase):
+        """当前篇目做完后，按 A→B→C 跳到下一个被选中的篇目；没有则结束。"""
+        seen = False
+        for nxt in self._PART_ORDER:
+            if nxt == phase:
+                seen = True
+                continue
+            if seen and self._phase_selected(nxt):
+                self._start_part_phase(nxt)
+                return
+        self.signal_finished.emit()
 
     def start_exam(self):
         self.pkg = self.main.current_package
@@ -412,7 +474,11 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
         if self.mode == "exam":
             self._enter_fullscreen()
             self._block_windows_key()
-        self._prepare_phase()
+        if self.mode == "special":
+            # 专项训练：免试音，直接进入第一个选中篇目
+            self._start_first_selected_part()
+        else:
+            self._prepare_phase()
 
     # ---------- 试音阶段 ----------
     def _prepare_phase(self):
@@ -456,8 +522,8 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
             except Exception:
                 pass
             if reply:
-                self.signal_update_display.emit("准备开始", "即将开始" + ("模考" if self.mode == "exam" else "练习"))
-                self._set_timer(3, self._run_part_a)
+                self.signal_update_display.emit("准备开始", "即将开始" + self._mode_text())
+                self._set_timer(3, self._start_first_selected_part)
             else:
                 self._mic_test()
         else:
@@ -503,9 +569,9 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
         self.sub_label.setText("")
         self.text_display.setPlainText(sub)
 
-    # ---------- 跳过 / 上一步（仅练习模式） ----------
+    # ---------- 跳过 / 上一步（练习与专项训练可用） ----------
     def _skip_current(self):
-        if self.mode != "practice":
+        if self.mode not in ("practice", "special"):
             return
         if self._current_phase not in ("mic", "partA", "partB", "partC"):
             return
@@ -529,7 +595,7 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
             if self._current_phase == "mic":
                 self._stop_recording()
                 self._stop_video()
-                self._run_part_a()
+                self._start_first_selected_part()
                 return
             if self._current_phase == "partA":
                 self._next_partA_step()
@@ -541,7 +607,7 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
             self._navigating = False
 
     def _prev_current(self):
-        if self.mode != "practice":
+        if self.mode not in ("practice", "special"):
             return
         if self._current_phase not in ("partA", "partB", "partC"):
             return

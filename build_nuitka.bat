@@ -25,7 +25,7 @@ echo  [1/4] Installing build & runtime dependencies
 echo ================================================
 python -m pip install --upgrade pip
 python -m pip install --upgrade nuitka ordered-set zstandard imageio
-python -m pip install PyQt5 pyttsx3 sounddevice vosk pygame numpy scipy edge-tts
+python -m pip install PyQt5 pyttsx3 sounddevice vosk pygame numpy scipy edge-tts fastembed onnxruntime
 if errorlevel 1 goto :fail
 
 rem ---- ensure clean entry file main.py ----
@@ -65,8 +65,15 @@ set FLAGS=%FLAGS% --include-package=edge_tts
 set FLAGS=%FLAGS% --include-package-data=edge_tts
 set FLAGS=%FLAGS% --include-package=scipy
 set FLAGS=%FLAGS% --include-package=numpy
+set FLAGS=%FLAGS% --include-package=fastembed
+set FLAGS=%FLAGS% --include-package=onnxruntime
 set FLAGS=%FLAGS% --output-filename=SoloTalkZhongKao.exe
 if defined HAVE_MODEL set FLAGS=%FLAGS% --include-data-dir=vosk-model-small-en-us-0.15=vosk-model-small-en-us-0.15
+rem ---- optional BGE model for semantic grading (feature degrades if absent) ----
+set HAVE_BGE=
+if exist "bge-small-en-v1.5\model_optimized.onnx" set HAVE_BGE=1
+if exist "bge-small-en-v1.5\onnx\model.onnx" set HAVE_BGE=1
+if defined HAVE_BGE set FLAGS=%FLAGS% --include-data-dir=bge-small-en-v1.5=bge-small-en-v1.5
 
 python -m nuitka %FLAGS% main.py
 if errorlevel 1 goto :fail

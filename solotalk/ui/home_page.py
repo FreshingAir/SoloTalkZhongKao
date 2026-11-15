@@ -10,6 +10,7 @@ from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 
 from ..config import APP_VERSION
+from .special_dialog import SpecialPartsDialog
 from .theme import (ACCENT, ACCENT_DEEP, ACCENT_SOFT, BD, BG_BOT, BG_TOP, CARD,
                     TEXT, FluentMessageDialog, ICON_EDITOR, ICON_EXAM, ICON_HISTORY,
                     ICON_PRACTICE, ICON_WARN, bind_font, svg_pixmap)
@@ -19,6 +20,10 @@ TEXT_SUB = "#7A8A9A"
 
 class HomePage(QWidget):
     """SecRandom 风格首页：天蓝渐变底 + 2×2 宽磁贴卡 + 单色线性图标。"""
+
+    # 专项训练图标（准星/靶心，与首页线性图标同风格）
+    ICON_SPECIAL = ["M12 3v3", "M12 18v3", "M3 12h3", "M18 12h3",
+                    "M12 12m-5.5 0a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0"]
 
     def __init__(self, main_window):
         super().__init__()
@@ -55,7 +60,7 @@ class HomePage(QWidget):
         tile_practice.clicked.connect(lambda: self.load_and_start("practice"))
         tile_exam = self._tile(ICON_EXAM, "模考模式", "不可跳过 / 上一步，试音不能跳过")
         tile_exam.clicked.connect(lambda: self.load_and_start("exam"))
-        tile_editor = self._tile(ICON_EDITOR, "编辑模式", "制作与导入题目包（.solo）")
+        tile_editor = self._tile(ICON_EDITOR, "编辑模式", "制作与导入题目包（.solo / .zip）")
         tile_editor.clicked.connect(lambda: self.main.go_to(self.main.editor_page))
         tile_history = self._tile(ICON_HISTORY, "历史记录", "查看往次成绩与录音回放")
         tile_history.clicked.connect(lambda: self.main.go_to(self.main.history_page))
@@ -63,6 +68,11 @@ class HomePage(QWidget):
         grid.addWidget(tile_exam, 0, 1)
         grid.addWidget(tile_editor, 1, 0)
         grid.addWidget(tile_history, 1, 1)
+        # 专项训练：通栏磁贴（占满两列），与上方 2×2 同风格、独立成行强调
+        tile_special = self._tile(self.ICON_SPECIAL, "专项训练",
+                                  "任选 A / B / C 篇目组合 · 免试音 · 进度独立", wide=True)
+        tile_special.clicked.connect(lambda: self.load_and_start("special"))
+        grid.addWidget(tile_special, 2, 0, 1, 2)
 
         grid_row = QHBoxLayout()
         grid_row.addStretch(1)
@@ -97,11 +107,14 @@ class HomePage(QWidget):
         root.addLayout(bottom)
 
     @classmethod
-    def _tile(cls, paths, name, desc):
-        """一张磁贴按钮（圆形图标 + 标题 + 说明）。"""
+    def _tile(cls, paths, name, desc, wide=False):
+        """一张磁贴按钮（圆形图标 + 标题 + 说明）。
+
+        wide=True 时占满两列（专项训练通栏用），高度略矮。
+        """
         b = QPushButton()
         b.setObjectName("homeTile")
-        b.setFixedSize(330, 104)
+        b.setFixedSize(676 if wide else 330, 88 if wide else 104)
         b.setCursor(Qt.PointingHandCursor)
         b.setStyleSheet(
             f"#homeTile {{ background:{CARD}; border:1px solid {BD};"
@@ -145,8 +158,13 @@ class HomePage(QWidget):
         return b
 
     def load_and_start(self, mode):
-        """选择 .solo 文件 → 解包到临时目录 → 进入练习/模考页。"""
-        path, _ = QFileDialog.getOpenFileName(self, "选择 .solo 文件", "", "SoloTalk 文件 (*.solo)")
+        """选择题目包 → 解包到临时目录 → 进入练习/模考/专项页。
+
+        题目包支持 .solo 与 .zip（二者本质都是 zip）；专项训练会先弹出篇目选择。
+        """
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择题目包", "",
+            "全部题目包 (*.solo *.zip);;SoloTalk 题目包 (*.solo);;ZIP 压缩包 (*.zip)")
         if not path:
             return
         try:
@@ -157,8 +175,17 @@ class HomePage(QWidget):
                 zf.extractall(temp_dir)
                 self.main.current_package.from_dict(data, base_dir=temp_dir)
                 self.main.current_package.meta['temp_dir'] = temp_dir
+            parts = None
+            if mode == "special":
+                dlg = SpecialPartsDialog(self.main.current_package, self)
+                if dlg.exec_() != QDialog.Accepted:
+                    return
+                parts = dlg.selected_parts()
+                if not parts:
+                    return
+                self.main.current_package.keep_only_parts(parts)
             self.main.practice_page.pkg = self.main.current_package
-            self.main.practice_page.set_mode(mode)
+            self.main.practice_page.set_mode(mode, parts)
             self.main.go_to(self.main.practice_page)
             self.main.practice_page._check_and_prompt_progress()
         except Exception as e:

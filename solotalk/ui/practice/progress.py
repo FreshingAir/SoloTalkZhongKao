@@ -23,7 +23,10 @@ class ProgressMixin:
         safe = "".join(c for c in pkg_name if c.isalnum() or c in (" ", "-", "_")).rstrip().replace(" ", "_")
         if not safe:
             safe = "untitled"
-        return os.path.join(HISTORY_DIR, f"progress_{self.mode}_{safe}.json")
+        # 专项训练：不同篇目组合各自记进度，互不覆盖
+        mode_key = (f"special_{self._parts_key()}"
+                    if self.mode == "special" else self.mode)
+        return os.path.join(HISTORY_DIR, f"progress_{mode_key}_{safe}.json")
 
     def _save_progress(self):
         if not self.pkg or not self.session:
@@ -31,6 +34,8 @@ class ProgressMixin:
         try:
             data = {
                 "mode": self.mode,
+                "parts": (sorted(self.selected_parts)
+                          if self.mode == "special" else None),
                 "package": self.pkg.meta.get("name", ""),
                 "scheme_key": self.scheme_key,
                 "phase": self._current_phase,
@@ -92,7 +97,10 @@ class ProgressMixin:
                 pass
 
     def _describe_progress(self, data):
-        mode_text = "模考" if data.get("mode") == "exam" else "练习"
+        mode_text = {"practice": "练习", "exam": "模考", "special": "专项训练"}.get(
+            data.get("mode"), "练习")
+        if data.get("mode") == "special" and data.get("parts"):
+            mode_text += "（" + "、".join(data["parts"]) + "）"
         phase_map = {"mic": "试音阶段", "partA": "Part A", "partB": "Part B", "partC": "Part C"}
         phase = phase_map.get(data.get("phase", ""), data.get("phase", "未知"))
         ts = data.get("timestamp", "")
@@ -104,7 +112,8 @@ class ProgressMixin:
         saved = self._load_progress()
         if not saved:
             return
-        mode_text = "模考" if self.mode == "exam" else "练习"
+        mode_text = {"practice": "练习", "exam": "模考",
+                     "special": "专项训练"}.get(self.mode, "练习")
         desc = self._describe_progress(saved)
         dlg = FluentMessageDialog(
             self, "恢复进度",
@@ -125,6 +134,8 @@ class ProgressMixin:
         self.pkg = self.main.current_package
         self.scheme_key = str(self.pkg.meta.get("scheme", DEFAULT_SCHEME))
         self.session = PracticeSession(self.pkg.meta.get("name", "练习"))
+        if self.mode == "special":
+            self.selected_parts = set(data.get("parts") or self.selected_parts)
         recs = data.get("recordings", {})
         self.session.partA_recording = recs.get("partA")
         self.session.partB_secA_recordings = recs.get("partB_secA", [])
@@ -145,8 +156,16 @@ class ProgressMixin:
         self._c_step = data.get("c_step", 0)
 
         if phase == "mic":
+            if self.mode == "special":
+                # 专项训练免试音：直接进入第一个选中篇目
+                self._start_first_selected_part()
+                return
             self._prepare_text = data.get("prepare_text", "")
             self._prepare_phase()
+            return
+        if phase not in ("partA", "partB", "partC") or not self._phase_selected(phase):
+            # 进度记录的篇目已不在本次选择范围（或旧格式），从头开跑选中篇目
+            self._start_first_selected_part()
             return
         if phase == "partA":
             self._current_phase = "partA"

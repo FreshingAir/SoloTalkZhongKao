@@ -15,9 +15,9 @@ from ..evaluation import evaluate_recordings
 from ..models import PracticeSession, SoloPackage
 from ..scoring import compute_scores
 from .theme import (ACCENT, ACCENT_DEEP, ACCENT_SOFT, BG_BOT, BG_TOP, BD, CARD,
-                    DIV, ICON_CHART, ICON_WARN, LINE, MUTED, SUB, TEXT, ask, bind_font,
-                    card, hline, label, notify, panel, score_color, score_row,
-                    secondary_button, svg_pixmap)
+                    DIV, ICON_CHART, ICON_DOC, ICON_WARN, LINE, MUTED, SUB, TEXT,
+                    ask, bind_font, card, hline, label, notify, panel, score_color,
+                    score_row, secondary_button, svg_pixmap)
 
 
 class _HistRow(QTreeWidgetItem):
@@ -69,8 +69,8 @@ class HistoryPage(QWidget):
 
         self.list_widget = QTreeWidget()
         self.list_widget.setObjectName("hsTree")
-        self.list_widget.setColumnCount(4)
-        self.list_widget.setHeaderLabels(["标题", "总分", "分制", "时间"])
+        self.list_widget.setColumnCount(5)
+        self.list_widget.setHeaderLabels(["标题", "总分", "分类", "分制", "时间"])
         self.list_widget.setRootIsDecorated(False)
         self.list_widget.setUniformRowHeights(True)
         self.list_widget.setAllColumnsShowFocus(True)
@@ -88,12 +88,14 @@ class HistoryPage(QWidget):
         hh.setSectionResizeMode(1, QHeaderView.Fixed)
         hh.setSectionResizeMode(2, QHeaderView.Fixed)
         hh.setSectionResizeMode(3, QHeaderView.Fixed)
+        hh.setSectionResizeMode(4, QHeaderView.Fixed)
         hh.resizeSection(1, 96)
         hh.resizeSection(2, 120)
-        hh.resizeSection(3, 178)
+        hh.resizeSection(3, 120)
+        hh.resizeSection(4, 178)
         hh.setMinimumSectionSize(56)
         self.list_widget.headerItem().setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
-        self.list_widget.headerItem().setTextAlignment(3, Qt.AlignRight | Qt.AlignVCenter)
+        self.list_widget.headerItem().setTextAlignment(4, Qt.AlignRight | Qt.AlignVCenter)
 
         self.list_widget.setStyleSheet(f"""
             #hsTree {{ background:transparent; border:none; outline:none; }}
@@ -152,14 +154,25 @@ class HistoryPage(QWidget):
                 ts = str(data.get('timestamp', ''))
                 ts_clean = ts.split('.')[0].replace('T', ' ') if ts else ''
 
-                it = _HistRow([str(data.get('package', '?')), score_txt, scheme_name, ts_clean])
+                mode = str(data.get('mode') or 'practice')
+                parts = data.get('parts') or []
+                if mode == 'special':
+                    category = "专项" + ("·" + "".join(parts) if parts else "")
+                elif mode == 'exam':
+                    category = "模考"
+                else:
+                    category = "练习"
+
+                it = _HistRow([str(data.get('package', '?')), score_txt, category,
+                               scheme_name, ts_clean])
                 it.setData(0, Qt.UserRole, str(f))
                 it.setData(1, _HistRow.SCORE_ROLE, score_key)
                 it.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
                 it.setForeground(1, QBrush(QColor(score_fg)))
-                it.setTextAlignment(3, Qt.AlignRight | Qt.AlignVCenter)
-                it.setForeground(3, QBrush(QColor(SUB)))
-                it.setForeground(2, QBrush(Qt.transparent))
+                it.setForeground(2, QBrush(QColor(SUB)))
+                it.setTextAlignment(4, Qt.AlignRight | Qt.AlignVCenter)
+                it.setForeground(4, QBrush(QColor(SUB)))
+                it.setForeground(3, QBrush(Qt.transparent))
                 self.list_widget.addTopLevelItem(it)
 
                 wrap = QWidget()
@@ -176,7 +189,7 @@ class HistoryPage(QWidget):
                     "#hsChip{background:#F2F8FD;border:1px solid #DCE9F3;"
                     "border-radius:9px;color:#283593;}")
                 wl.addWidget(tag)
-                self.list_widget.setItemWidget(it, 2, wrap)
+                self.list_widget.setItemWidget(it, 3, wrap)
             except Exception:
                 pass
 
@@ -184,10 +197,10 @@ class HistoryPage(QWidget):
             self.list_widget.addTopLevelItem(self._empty_row())
             return
         self.list_widget.setSortingEnabled(True)
-        self.list_widget.sortByColumn(3, Qt.DescendingOrder)
+        self.list_widget.sortByColumn(4, Qt.DescendingOrder)
 
     def _empty_row(self):
-        empty = QTreeWidgetItem(["（暂无练习记录）", "", "", ""])
+        empty = QTreeWidgetItem(["（暂无练习记录）", "", "", "", ""])
         empty.setDisabled(True)
         empty.setForeground(0, QBrush(QColor(MUTED)))
         return empty
@@ -244,9 +257,11 @@ class HistoryPage(QWidget):
             notify(self, "无法重新批改", "Vosk 模型不可用，无法重新批改。", icon=ICON_WARN)
             return
         scheme_key = data.get('scheme_key') or temp_pkg.meta.get('scheme', DEFAULT_SCHEME)
+        parts = data.get('parts') if data.get('mode') == 'special' else None
         try:
             data['evaluation'] = evaluate_recordings(sess, temp_pkg, vosk_model)
-            data['evaluation']['scores'] = compute_scores(data['evaluation'], scheme_key)
+            data['evaluation']['scores'] = compute_scores(
+                data['evaluation'], scheme_key, parts)
             data['scheme_key'] = str(scheme_key)
             with open(path, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=2, ensure_ascii=False, default=str)
@@ -270,6 +285,21 @@ class HistoryPage(QWidget):
         ts = str(data.get('timestamp', '')).split('.')[0].replace('T', ' ')
         scheme_name = sc.get('scheme_name') or get_scheme(
             data.get('scheme_key') or DEFAULT_SCHEME)['name']
+        # 分类（练习 / 模考 / 专项训练 + 选中篇目）
+        mode = str(data.get('mode') or 'practice')
+        parts = data.get('parts') or []
+        if mode == 'special':
+            category = "专项" + ("·" + "".join(parts) if parts else "")
+            selected = set(parts)
+        elif mode == 'exam':
+            category = "模考"
+            selected = None
+        else:
+            category = "练习"
+            selected = None
+
+        def _on(letter):
+            return selected is None or letter in selected
 
         dlg = QDialog(self)
         dlg.setWindowTitle("练习详情")
@@ -301,6 +331,7 @@ class HistoryPage(QWidget):
         col.addWidget(label(pkg_name, 18, TEXT, medium=True, wrap=True))
         chips = QHBoxLayout()
         chips.setSpacing(8)
+        chips.addWidget(self._tag(category), 0, Qt.AlignLeft)
         chips.addWidget(self._tag(scheme_name), 0, Qt.AlignLeft)
         if ts:
             chips.addWidget(self._tag(ts), 0, Qt.AlignLeft)
@@ -373,7 +404,7 @@ class HistoryPage(QWidget):
 
         # ---- Part A ----
         pa = ev.get('partA')
-        if pa:
+        if pa and _on("A"):
             content = QWidget()
             content.setStyleSheet("background:transparent;")
             cv = QVBoxLayout(content)
@@ -389,7 +420,7 @@ class HistoryPage(QWidget):
 
         # ---- Part B SecA / SecB ----
         secA = ev.get('partB_secA') or []
-        if secA:
+        if secA and _on("B"):
             content = QWidget()
             content.setStyleSheet("background:transparent;")
             cv = QVBoxLayout(content)
@@ -412,7 +443,7 @@ class HistoryPage(QWidget):
             bv.addWidget(self._section_card("Part B SecA 听选信息", "#a04a4a", content))
 
         secB = ev.get('partB_secB') or []
-        if secB:
+        if secB and _on("B"):
             content = QWidget()
             content.setStyleSheet("background:transparent;")
             cv = QVBoxLayout(content)
@@ -435,7 +466,7 @@ class HistoryPage(QWidget):
 
         # ---- Part C ----
         pcA = ev.get('partC_secA')
-        if pcA:
+        if pcA and _on("C"):
             content = QWidget()
             content.setStyleSheet("background:transparent;")
             cv = QVBoxLayout(content)
@@ -447,7 +478,7 @@ class HistoryPage(QWidget):
             bv.addWidget(self._section_card("Part C SecA 信息转述", "#8a6d1f", content))
 
         pcB = ev.get('partC_secB') or []
-        if pcB:
+        if pcB and _on("C"):
             content = QWidget()
             content.setStyleSheet("background:transparent;")
             cv = QVBoxLayout(content)
@@ -468,9 +499,14 @@ class HistoryPage(QWidget):
                                                 it.get('correct')))
             bv.addWidget(self._section_card("Part C SecB 询问信息", "#8a6d1f", content))
 
+        # ---- 题目内容（原文与参考答案全览） ----
+        content_card = self._pkg_content_card(data, _on)
+        if content_card:
+            bv.addWidget(content_card)
+
         # ---- 思维导图 ----
         mm_copy = data.get("mindmap_copy")
-        if mm_copy and os.path.exists(mm_copy):
+        if mm_copy and os.path.exists(mm_copy) and _on("C"):
             mm_card, mv = card("思维导图")
             pic = QLabel()
             pic.setAlignment(Qt.AlignCenter)
@@ -541,6 +577,70 @@ class HistoryPage(QWidget):
         f, v = panel("#F8FBFD", "#E6EEF5", margins=(12, 9, 12, 9))
         v.addWidget(label(text, 13, "#2C3E50", selectable=True))
         return f
+
+    def _pkg_content_card(self, data, on):
+        """题目内容卡片：原文 / 听力文本 / 参考答案全览（专项训练只显示选中篇目）。"""
+        pkg = data.get("package_data") or {}
+        if not pkg:
+            return None
+
+        card_w, cv = card("题目内容", ICON_DOC)
+        added = [False]
+
+        def _add(title, color, lines):
+            rows = [str(x).strip() for x in lines if str(x).strip()]
+            if not rows:
+                return
+            head = QHBoxLayout()
+            head.setSpacing(8)
+            bar = QFrame()
+            bar.setFixedSize(4, 15)
+            bar.setStyleSheet(f"background:{color}; border-radius:2px;")
+            head.addWidget(bar)
+            head.addWidget(label(title, 14, TEXT, medium=True, wrap=False))
+            head.addStretch(1)
+            cv.addLayout(head)
+            for row in rows:
+                cv.addWidget(label(row, 13, "#2C3E50", wrap=True, selectable=True))
+            cv.addSpacing(6)
+            added[0] = True
+
+        pa = pkg.get("partA", {}) or {}
+        if on("A"):
+            _add("Part A 原文", "#1565C0", [pa.get("hidden_text", "")])
+
+        if on("B"):
+            lines = []
+            for i, seg in enumerate(pkg.get("partB_secA", []) or []):
+                if (seg.get("tts_text") or "").strip():
+                    lines.append(f"对话 {i + 1}：{seg['tts_text'].strip()}")
+                for qi, q in enumerate(seg.get("questions", []) or []):
+                    lines.append(f"　问题{qi + 1}：{q.get('question_text', '')}"
+                                 f"（参考答案：{q.get('correct_option_text', '')}）")
+            secB = pkg.get("partB_secB") or {}
+            if (secB.get("tts_text") or "").strip():
+                lines.append(f"独白：{secB['tts_text'].strip()}")
+            for qi, q in enumerate(secB.get("questions", []) or []):
+                lines.append(f"　问题{qi + 1}：{q.get('question_text', '')}"
+                             f"（参考答案：{q.get('hidden_answer', '')}）")
+            _add("Part B 听力与参考答案", "#a04a4a", lines)
+
+        if on("C"):
+            secA = pkg.get("partC_secA") or {}
+            lines = []
+            if (secA.get("key_points") or "").strip():
+                lines.append(f"要点提示：{secA['key_points'].strip()}")
+            if (secA.get("hidden_answer_points") or "").strip():
+                lines.append(f"参考答案要点：{secA['hidden_answer_points'].strip()}")
+            secB = pkg.get("partC_secB") or {}
+            if (secB.get("situation") or "").strip():
+                lines.append(f"情景：{secB['situation'].strip()}")
+            for qi, q in enumerate(secB.get("questions", []) or []):
+                lines.append(f"　提问{qi + 1}：{q.get('cn_prompt', '')}"
+                             f"（参考答案：{q.get('hidden_question', '')}）")
+            _add("Part C 转述与询问", "#8a6d1f", lines)
+
+        return card_w if added[0] else None
 
     def _answer_block(self, recognized, correct):
         w = QWidget()

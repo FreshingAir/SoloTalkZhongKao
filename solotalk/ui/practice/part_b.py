@@ -84,7 +84,7 @@ class PartBMixin:
     def _exec_partB_step(self):
         self._update_nav_buttons()
         if self._b_step >= len(self._b_moments):
-            self._run_part_c()
+            self._advance_after_part("partB")
             return
         m = self._b_moments[self._b_step]
         t = m["t"]

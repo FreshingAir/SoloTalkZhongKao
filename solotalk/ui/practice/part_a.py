@@ -49,7 +49,7 @@ class PartAMixin:
         else:
             self._stop_recording()
             self.session.partA_recording = self._save_recording("PartA")
-            self._run_part_b()
+            self._advance_after_part("partA")
 
     def _next_partA_step(self):
         self._step_index += 1

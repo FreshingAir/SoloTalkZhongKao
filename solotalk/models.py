@@ -130,6 +130,36 @@ class SoloPackage:
         }
         self.partC_secB = data.get("partC_secB", {"situation": "", "questions": []})
 
+    def keep_only_parts(self, parts):
+        """专项训练：只保留选定篇目（A/B/C），未选篇目清成空结构。
+
+        清空后流程、批改、历史与详情都只围绕选中内容，不会出现“没练的篇目拿 0 分”。
+        """
+        parts = set(parts or [])
+        if "A" not in parts:
+            self.partA_audio_source_type = "tts"
+            self.partA_tts_text = ""
+            self.partA_audio_path = None
+            self.partA_hidden_text = ""
+        if "B" not in parts:
+            self.partB_secA = []
+            self.partB_secB = {
+                "audio_source_type": "tts",
+                "tts_text": "",
+                "audio_path": None,
+                "questions": [],
+            }
+        if "C" not in parts:
+            self.partC_secA = {
+                "audio_source_type": "tts",
+                "tts_text": "",
+                "audio_path": None,
+                "key_points": "",
+                "hidden_answer_points": "",
+                "mindmap_image": None,
+            }
+            self.partC_secB = {"situation": "", "questions": []}
+
 
 class PracticeSession:
     """一次练习/模考的录音与批改结果。"""

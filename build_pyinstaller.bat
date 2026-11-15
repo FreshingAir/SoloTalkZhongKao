@@ -24,7 +24,7 @@ echo ================================================
 echo  [1/4] Installing build & runtime dependencies
 echo ================================================
 python -m pip install --upgrade pip
-python -m pip install PyQt5 pyttsx3 sounddevice vosk pygame numpy scipy edge-tts pyinstaller
+python -m pip install PyQt5 pyttsx3 sounddevice vosk pygame numpy scipy edge-tts fastembed onnxruntime pyinstaller
 if errorlevel 1 goto :fail
 
 rem ---- ensure clean entry file main.py ----
@@ -53,6 +53,11 @@ rem use absolute source path: with --specpath, relative paths resolve against th
 set "PA_ADD=;sounddevice\_sounddevice_data\portaudio-binaries"
 set "PYI_DATA="
 if defined HAVE_MODEL set "PYI_DATA=--add-data %CD%\vosk-model-small-en-us-0.15;vosk-model-small-en-us-0.15"
+rem ---- optional BGE model for semantic grading (feature degrades if absent) ----
+set HAVE_BGE=
+if exist "bge-small-en-v1.5\model_optimized.onnx" set HAVE_BGE=1
+if exist "bge-small-en-v1.5\onnx\model.onnx" set HAVE_BGE=1
+if defined HAVE_BGE set "PYI_DATA=%PYI_DATA% --add-data %CD%\bge-small-en-v1.5;bge-small-en-v1.5"
 pyinstaller --noconfirm --onedir --windowed ^
   --name SoloTalkZhongKao ^
   --distpath build_pyi --workpath build_pyi_work --specpath build_pyi_spec ^
@@ -61,6 +66,8 @@ pyinstaller --noconfirm --onedir --windowed ^
   --collect-all pyttsx3 ^
   --collect-all pygame ^
   --collect-all vosk ^
+  --collect-all fastembed ^
+  --collect-all onnxruntime ^
   main.py
 if errorlevel 1 goto :fail
 

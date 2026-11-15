@@ -10,3 +10,6 @@ pygame
 numpy
 scipy
 edge-tts>=7.3.1
+# 开放题语义批改（可选增强）：缺依赖或模型时自动回退 Jaccard/关键词覆盖
+fastembed
+onnxruntime
