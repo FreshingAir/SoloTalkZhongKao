@@ -7,8 +7,7 @@
 
 源代码：[FallingLighty/SoloTalk: 自制免费开源听说软件](https://github.com/FallingLighty/SoloTalk)
 
-QQ：1091799764  [点击链接加入群聊【SoloTalkの创意工坊】：](https://qm.qq.com/q/o4Yfw2jsDm)
-
+QQ 群：1091799764
 <a target="_blank" href="https://qm.qq.com/cgi-bin/qm/qr?k=jRu8wEmeM1rhQQPwWvJXider3Ybe9iqm&jump_from=webapi&authKey=GCeYcnJRgIJpZY8Hs+TggOJqqVxpIRgwDVrl+SoxcBb/aKtkbnGadmTdc/lv6Kpt"><img border="0" src="https://github.com/user-attachments/assets/3b54e9f2-38c8-4c43-b05b-e12f57b96823" alt="SoloTalkの创意工坊" title="SoloTalkの创意工坊"></a>
 
 哔哩哔哩个人主页：[晖落然的个人空间-晖落然个人主页-哔哩哔哩视频](https://space.bilibili.com/1667914290)
