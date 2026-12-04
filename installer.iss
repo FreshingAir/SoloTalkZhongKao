@@ -34,9 +34,11 @@ ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=lowest
 DisableDirPage=auto
 DisableProgramGroupPage=yes
+ChangesAssociations=yes
 
 [Languages]
-Name: "chinesesimplified"; MessagesFile: "compiler:Default.isl"
+; 简体中文安装向导界面。语言文件随脚本放在同一目录（Inno Setup 6.5.0+ 官方翻译）。
+Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 
 [Files]
 Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -51,6 +53,14 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："
+Name: "fileassoc"; Description: "将 .solo 题目包关联到 {#MyAppName}（双击直接打开）"; GroupDescription: "附加任务："
+
+[Registry]
+; .solo -> SoloTalk.SoloPackage；只写当前用户（PrivilegesRequired=lowest 时 HKA 即 HKCU）
+Root: HKA; Subkey: "Software\Classes\.solo"; ValueType: string; ValueName: ""; ValueData: "SoloTalk.SoloPackage"; Flags: uninsdeletevalue; Tasks: fileassoc
+Root: HKA; Subkey: "Software\Classes\SoloTalk.SoloPackage"; ValueType: string; ValueName: ""; ValueData: "SoloTalk 题目包"; Flags: uninsdeletekey; Tasks: fileassoc
+Root: HKA; Subkey: "Software\Classes\SoloTalk.SoloPackage\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"; Tasks: fileassoc
+Root: HKA; Subkey: "Software\Classes\SoloTalk.SoloPackage\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: fileassoc
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "立即运行 {#MyAppName}"; Flags: nowait postinstall skipifsilent

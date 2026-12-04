@@ -165,8 +165,11 @@ class HomePage(QWidget):
         path, _ = QFileDialog.getOpenFileName(
             self, "选择题目包", "",
             "全部题目包 (*.solo *.zip);;SoloTalk 题目包 (*.solo);;ZIP 压缩包 (*.zip)")
-        if not path:
-            return
+        if path:
+            self.load_package_path(path, mode)
+
+    def load_package_path(self, path, mode="practice"):
+        """加载指定路径的题目包并进入对应模式（双击 .solo 关联时由启动参数调用）。"""
         try:
             with zipfile.ZipFile(path, 'r') as zf:
                 with zf.open('data.json') as f:

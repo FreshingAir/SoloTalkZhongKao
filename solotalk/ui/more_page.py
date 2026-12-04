@@ -5,12 +5,14 @@ from PyQt5.QtWidgets import *
 from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 
+from .. import file_assoc
 from ..config import APP_VERSION
 from ..paths import resolve_resource_file
 from ..settings import save_settings
 from .theme import (ACCENT, ACCENT_DEEP, ACCENT_SOFT, CARD, FluentSelect, ICON_CHAT,
-                    ICON_DOC, ICON_DOWNLOAD, ICON_GEAR, ICON_INFO, ICON_PKG, SUB, TEXT,
-                    _UI_FONT, available_font_choices, bind_font, svg_pixmap)
+                    ICON_DOC, ICON_DOWNLOAD, ICON_GEAR, ICON_INFO, ICON_OK, ICON_PKG,
+                    ICON_WARN, SUB, TEXT, _UI_FONT, available_font_choices, bind_font,
+                    notify, svg_pixmap)
 
 # 外链集中在此，日后改地址只改这一处
 REPO_URL = "https://github.com/FreshingAir/SoloTalkZhongKao"
@@ -30,6 +32,7 @@ class MorePage(QWidget):
         (ICON_DOWNLOAD, "更新&下载地址"),
         (ICON_CHAT, "意见反馈"),
         (ICON_DOC, "使用须知&声明"),
+        (ICON_PKG, "文件关联"),
     ]
 
     def __init__(self, main_window):
@@ -102,6 +105,7 @@ class MorePage(QWidget):
         self.stack.addWidget(self._scroll(self._page_update()))
         self.stack.addWidget(self._scroll(self._page_feedback()))
         self.stack.addWidget(self._scroll(self._page_terms()))
+        self.stack.addWidget(self._scroll(self._page_file_assoc()))
         rv.addWidget(self.stack, 1)
         root.addWidget(right, 1)
 
@@ -111,6 +115,8 @@ class MorePage(QWidget):
     def _on_nav(self, row):
         if 0 <= row < self.stack.count():
             self.stack.setCurrentIndex(row)
+        if row == len(self.NAV_ITEMS) - 1:
+            self._refresh_assoc()
 
     # ---------- 通用小组件 ----------
     def _page(self):
@@ -466,3 +472,65 @@ class MorePage(QWidget):
 
         v.addStretch(1)
         return w
+
+    # ---------- 文件关联 ----------
+    def _page_file_assoc(self):
+        w, v = self._page()
+        v.addWidget(self._heading("文件关联"))
+        v.addWidget(self._para(
+            "把 .solo 题目包关联到 SoloTalk 后，在资源管理器中双击即可直接用本程序"
+            "打开并进入练习，无需先启动软件再选文件。", size=14))
+
+        card = QFrame()
+        card.setObjectName("assocCard")
+        card.setStyleSheet(
+            f"#assocCard {{ background:{CARD}; border:1px solid #e6ebef; border-radius:10px; }}")
+        cv = QVBoxLayout(card)
+        cv.setContentsMargins(20, 18, 20, 18)
+        cv.setSpacing(12)
+
+        self.lbl_assoc_status = QLabel()
+        self.lbl_assoc_status.setWordWrap(True)
+        bind_font(self.lbl_assoc_status, 14)
+        cv.addWidget(self.lbl_assoc_status)
+
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.btn_assoc = self._primary_btn("关联 .solo 文件", self._do_register_assoc)
+        row.addWidget(self.btn_assoc)
+        row.addStretch(1)
+        cv.addLayout(row)
+
+        v.addWidget(card)
+        v.addWidget(self._para(
+            "关联只写入当前用户，不需要管理员权限。若系统此前已用别的程序打开 .solo，"
+            "可在文件右键「打开方式」中把 SoloTalk 设为默认。", size=13, color="#7f8c8d"))
+        v.addStretch(1)
+        self._refresh_assoc()
+        return w
+
+    def _refresh_assoc(self):
+        if not file_assoc.is_supported():
+            self.lbl_assoc_status.setText("当前系统不是 Windows，无法设置文件关联。")
+            self.lbl_assoc_status.setStyleSheet("color:#C0392B;")
+            self.btn_assoc.setEnabled(False)
+            return
+        if file_assoc.is_registered():
+            self.lbl_assoc_status.setText(
+                "当前状态：已关联，双击 .solo 文件即可用 SoloTalk 打开。")
+            self.lbl_assoc_status.setStyleSheet("color:#2E7D32;")
+            self.btn_assoc.setText("重新关联")
+        else:
+            self.lbl_assoc_status.setText("当前状态：未关联。")
+            self.lbl_assoc_status.setStyleSheet("color:#7f8c8d;")
+            self.btn_assoc.setText("关联 .solo 文件")
+        self.btn_assoc.setEnabled(True)
+
+    def _do_register_assoc(self):
+        ok, message = file_assoc.register()
+        self._refresh_assoc()
+        if ok:
+            notify(self, "关联成功", "已将 .solo 题目包关联到 SoloTalk。",
+                   informative="现在双击 .solo 文件即可直接打开。", icon=ICON_OK)
+        else:
+            notify(self, "关联失败", message or "无法写入注册表。", icon=ICON_WARN)

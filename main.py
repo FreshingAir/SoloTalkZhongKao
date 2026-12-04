@@ -24,6 +24,7 @@ from solotalk import paths  # noqa: F401  (导入即产生副作用，勿删)
 
 from PyQt5.QtWidgets import QApplication
 from PyQt5.QtGui import QIcon
+from PyQt5.QtCore import QTimer
 
 from solotalk.config import APP_VERSION, MODEL_PATH, SCORE_SCHEMES
 from solotalk.paths import resolve_resource_file
@@ -48,6 +49,14 @@ def print_startup_banner():
     print("=" * 60)
 
 
+def package_from_argv(argv):
+    """从启动参数中取出首个存在的 .solo / .zip 题目包路径（文件关联双击用）。"""
+    for arg in argv[1:]:
+        if arg.lower().endswith((".solo", ".zip")) and os.path.isfile(arg):
+            return os.path.abspath(arg)
+    return None
+
+
 def main():
     """程序入口：创建 QApplication 并进入事件循环，返回退出码。"""
     print_startup_banner()
@@ -61,6 +70,9 @@ def main():
     app.setFont(theme.ui_font(12))
     app.setStyleSheet(STYLE_SHEET)
     window = MainWindow()  # noqa: F841  (持有引用，防止被回收)
+    startup_pkg = package_from_argv(sys.argv)
+    if startup_pkg:
+        QTimer.singleShot(0, lambda: window.home_page.load_package_path(startup_pkg))
     theme.install_smooth_scroll()
     return app.exec_()
 
