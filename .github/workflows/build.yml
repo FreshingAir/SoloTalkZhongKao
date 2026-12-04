@@ -239,7 +239,15 @@ jobs:
             '--collect-all', 'pygame',
             '--collect-all', 'vosk',
             '--collect-all', 'fastembed',
-            '--collect-all', 'onnxruntime'
+            # onnxruntime 的 DLL 已由 PyInstaller 自带 hook 收集（onnxruntime/capi）。
+            # 不能再 --collect-all onnxruntime：它会把 quantization / transformers / tools / datasets
+            # 等离线工具子模块一并收集，PyInstaller 在隔离子进程 import 这些子模块时会崩溃
+            # （exit code 3221225477 / 0xC0000005），导致构建中断。
+            '--hidden-import', 'onnxruntime',
+            '--exclude-module', 'onnxruntime.quantization',
+            '--exclude-module', 'onnxruntime.transformers',
+            '--exclude-module', 'onnxruntime.tools',
+            '--exclude-module', 'onnxruntime.datasets'
           )
           if (Test-Path 'bge-small-en-v1.5') {
             $pyiArgs += @('--add-data', "$env:GITHUB_WORKSPACE\bge-small-en-v1.5;bge-small-en-v1.5")

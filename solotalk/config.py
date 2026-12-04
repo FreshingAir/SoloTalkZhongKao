@@ -4,7 +4,7 @@
 from .paths import resolve_model_dir
 
 # ========== 全局配置 ==========
-APP_VERSION = "2.1"
+APP_VERSION = "2.4"
 MODEL_PATH = resolve_model_dir("vosk-model-small-en-us-0.15")
 RECORDINGS_DIR = "recordings"
 HISTORY_DIR = "history"

@@ -58,6 +58,9 @@ set HAVE_BGE=
 if exist "bge-small-en-v1.5\model_optimized.onnx" set HAVE_BGE=1
 if exist "bge-small-en-v1.5\onnx\model.onnx" set HAVE_BGE=1
 if defined HAVE_BGE set "PYI_DATA=%PYI_DATA% --add-data %CD%\bge-small-en-v1.5;bge-small-en-v1.5"
+rem onnxruntime DLLs are collected by PyInstaller's own hook. Do NOT use
+rem --collect-all onnxruntime: its quantization/transformers/tools/datasets
+rem submodules crash PyInstaller's isolated import subprocess (0xC0000005).
 pyinstaller --noconfirm --onedir --windowed ^
   --name SoloTalkZhongKao ^
   --distpath build_pyi --workpath build_pyi_work --specpath build_pyi_spec ^
@@ -67,7 +70,11 @@ pyinstaller --noconfirm --onedir --windowed ^
   --collect-all pygame ^
   --collect-all vosk ^
   --collect-all fastembed ^
-  --collect-all onnxruntime ^
+  --hidden-import onnxruntime ^
+  --exclude-module onnxruntime.quantization ^
+  --exclude-module onnxruntime.transformers ^
+  --exclude-module onnxruntime.tools ^
+  --exclude-module onnxruntime.datasets ^
   main.py
 if errorlevel 1 goto :fail
 
