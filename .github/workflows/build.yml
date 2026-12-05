@@ -60,6 +60,26 @@ jobs:
           python -m pip install --upgrade nuitka ordered-set zstandard imageio
           python -m pip install -r requirements.txt
 
+      # PyQt5-Qt5 5.15.2 自带 2020 年的 MSVCP140.dll（14.26）。先加载它、再 import onnxruntime
+      # 会触发 0xC0000005（PyInstaller 的隔离子进程和运行期语义批改都会崩）。用 runner 上较新的
+      # VC++ 运行库覆盖，让 Qt 与 onnxruntime 共用同一份新运行库（MSVC 运行库向下兼容）。
+      - name: Patch PyQt5 bundled MSVC runtime
+        shell: pwsh
+        run: |
+          $pyqtDir = (python -c "import PyQt5, os; print(os.path.dirname(PyQt5.__file__))").Trim()
+          $qtBin = Join-Path $pyqtDir 'Qt5\bin'
+          if (-not (Test-Path $qtBin)) { throw "PyQt5 Qt5 bin dir not found: $qtBin" }
+          foreach ($dll in 'msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','vcruntime140.dll','vcruntime140_1.dll','concrt140.dll') {
+            $src = Join-Path $env:SystemRoot "System32\$dll"
+            $dst = Join-Path $qtBin $dll
+            if ((Test-Path $src) -and (Test-Path $dst)) {
+              $old = (Get-Item $dst).VersionInfo.FileVersion
+              Copy-Item $src $dst -Force
+              Write-Host "[OK] $dll : $old -> $((Get-Item $src).VersionInfo.FileVersion)"
+            }
+          }
+          Write-Host "[OK] PyQt5 MSVC runtime patched."
+
       # 入口文件名可能为中文（如“SoloTalk…测试版_v0.5..py”），统一复制为干净的 main.py
       - name: Ensure clean main.py entry
         shell: pwsh
@@ -198,6 +218,26 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
           python -m pip install pyinstaller
+
+      # PyQt5-Qt5 5.15.2 自带 2020 年的 MSVCP140.dll（14.26）。先加载它、再 import onnxruntime
+      # 会触发 0xC0000005（PyInstaller 的隔离子进程和运行期语义批改都会崩）。用 runner 上较新的
+      # VC++ 运行库覆盖，让 Qt 与 onnxruntime 共用同一份新运行库（MSVC 运行库向下兼容）。
+      - name: Patch PyQt5 bundled MSVC runtime
+        shell: pwsh
+        run: |
+          $pyqtDir = (python -c "import PyQt5, os; print(os.path.dirname(PyQt5.__file__))").Trim()
+          $qtBin = Join-Path $pyqtDir 'Qt5\bin'
+          if (-not (Test-Path $qtBin)) { throw "PyQt5 Qt5 bin dir not found: $qtBin" }
+          foreach ($dll in 'msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','vcruntime140.dll','vcruntime140_1.dll','concrt140.dll') {
+            $src = Join-Path $env:SystemRoot "System32\$dll"
+            $dst = Join-Path $qtBin $dll
+            if ((Test-Path $src) -and (Test-Path $dst)) {
+              $old = (Get-Item $dst).VersionInfo.FileVersion
+              Copy-Item $src $dst -Force
+              Write-Host "[OK] $dll : $old -> $((Get-Item $src).VersionInfo.FileVersion)"
+            }
+          }
+          Write-Host "[OK] PyQt5 MSVC runtime patched."
 
       - name: Ensure clean main.py entry
         shell: pwsh

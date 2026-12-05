@@ -28,6 +28,14 @@ python -m pip install --upgrade nuitka ordered-set zstandard imageio
 python -m pip install PyQt5 pyttsx3 sounddevice vosk pygame numpy scipy edge-tts fastembed onnxruntime
 if errorlevel 1 goto :fail
 
+rem ---- PyQt5-Qt5 ships an old MSVCP140.dll (14.26). Loading it before
+rem      onnxruntime crashes with 0xC0000005. Replace it with the newer
+rem      system VC++ runtime so Qt and onnxruntime share one runtime. ----
+for /f "delims=" %%P in ('python -c "import PyQt5,os;print(os.path.dirname(PyQt5.__file__))"') do set "PYQT_DIR=%%P"
+if not defined PYQT_DIR goto :msvc_done
+for %%D in (msvcp140.dll msvcp140_1.dll msvcp140_2.dll vcruntime140.dll vcruntime140_1.dll concrt140.dll) do if exist "%SystemRoot%\System32\%%D" if exist "%PYQT_DIR%\Qt5\bin\%%D" copy /y "%SystemRoot%\System32\%%D" "%PYQT_DIR%\Qt5\bin\%%D" >nul
+:msvc_done
+
 rem ---- ensure clean entry file main.py ----
 if exist "main.py" goto :have_main
 for %%F in (SoloTalk*.py) do copy /y "%%F" "main.py" >nul
