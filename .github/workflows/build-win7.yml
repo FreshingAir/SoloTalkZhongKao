@@ -48,14 +48,23 @@ jobs:
           foreach ($p in $pkgs) {
             Write-Host ">>> pip install $p"
             python -m pip install $p
-            if ($LASTEXITCODE -ne 0) { $failed += $p }
+            if ($LASTEXITCODE -ne 0) {
+              $failed += $p
+              if ($p -match '^(fastembed|tokenizers|onnxruntime)') {
+                Write-Warning "可选包安装失败，继续（缺 fastembed 时开放题自动回退 Jaccard）：$p"
+              }
+            }
           }
           python -m pip install "pyinstaller>=6.11,<7"
           if ($LASTEXITCODE -ne 0) { $failed += 'pyinstaller' }
-          if ($failed.Count -gt 0) {
+          $fatal = @($failed | Where-Object { $_ -notmatch '^(fastembed|tokenizers|onnxruntime)' })
+          if ($fatal.Count -gt 0) {
             Write-Host "---- pip list ----"
             python -m pip list
-            throw "pip 安装失败：$($failed -join ', ')"
+            throw "pip 安装失败：$($fatal -join ', ')"
+          }
+          if ($failed.Count -gt 0) {
+            Write-Host "---- 以下可选包未装成功（功能会自动降级）：$($failed -join ', ') ----"
           }
           # 装完立刻自检：缺包在这里就失败，并给出清晰信息（PyQt5 必须可导入）
           python -c "import sys, importlib.util as u; print(sys.version); import PyQt5, PyQt5.QtCore, pyttsx3, sounddevice, vosk, numpy, scipy, onnxruntime; print('fastembed:', bool(u.find_spec('fastembed')), 'mpv:', bool(u.find_spec('mpv')))"

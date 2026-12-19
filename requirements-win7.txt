@@ -15,5 +15,7 @@ numpy==1.24.4
 scipy==1.10.1
 edge-tts==7.3.1
 # 开放题语义批改（可选）：fastembed 0.4.x 是最后支持 Py3.8 的版本；缺它自动回退 Jaccard
+# tokenizers 必须钉 0.20.x：0.21.0 起只发 abi3-py39 轮子（无 cp38），pip 解析会去源码编译 Rust 而失败
+tokenizers==0.20.3
 fastembed==0.4.2
 onnxruntime==1.19.2

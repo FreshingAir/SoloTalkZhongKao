@@ -29,7 +29,14 @@ python -m pip install --upgrade pip
 for /f "usebackq tokens=* eol=#" %%L in (`type requirements-win7.txt`) do (
   echo ^>^>^> pip install %%L
   python -m pip install %%L
-  if errorlevel 1 goto :fail
+  if errorlevel 1 (
+    echo %%L | findstr /b /i "fastembed tokenizers onnxruntime" >nul && (
+      echo [WARN] optional package failed, continue: %%L
+    ) || (
+      echo [ERROR] pip install failed: %%L
+      goto :fail
+    )
+  )
 )
 python -m pip install "pyinstaller>=6.11,<7"
 if errorlevel 1 goto :fail
