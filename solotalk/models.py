@@ -13,7 +13,7 @@ class SoloPackage:
     def __init__(self):
         self.meta = {
             "name": "Untitled",
-            "version": "2.1",
+            "version": "2.8",
             "created": datetime.datetime.now().isoformat(),
             "author": "",
             "anonymous": False,
@@ -173,3 +173,13 @@ class PracticeSession:
         self.partC_secA_recording = None
         self.partC_secB_recordings = []
         self.evaluation = {}
+
+    def to_recordings(self):
+        """录音路径的统一字典结构（进度文件 / 历史记录共用）。"""
+        return {
+            "partA": self.partA_recording,
+            "partB_secA": self.partB_secA_recordings,
+            "partB_secB": self.partB_secB_recordings,
+            "partC_secA": self.partC_secA_recording,
+            "partC_secB": self.partC_secB_recordings,
+        }

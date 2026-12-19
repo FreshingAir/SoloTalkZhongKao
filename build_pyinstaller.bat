@@ -24,7 +24,7 @@ echo ================================================
 echo  [1/4] Installing build & runtime dependencies
 echo ================================================
 python -m pip install --upgrade pip
-python -m pip install PyQt5 pyttsx3 sounddevice vosk pygame numpy scipy edge-tts fastembed onnxruntime pyinstaller
+python -m pip install PyQt5 pyttsx3 sounddevice vosk python-mpv numpy scipy edge-tts fastembed onnxruntime pyinstaller
 if errorlevel 1 goto :fail
 
 rem ---- PyQt5-Qt5 ships an old MSVCP140.dll (14.26). Loading it before
@@ -66,6 +66,7 @@ set HAVE_BGE=
 if exist "bge-small-en-v1.5\model_optimized.onnx" set HAVE_BGE=1
 if exist "bge-small-en-v1.5\onnx\model.onnx" set HAVE_BGE=1
 if defined HAVE_BGE set "PYI_DATA=%PYI_DATA% --add-data %CD%\bge-small-en-v1.5;bge-small-en-v1.5"
+if exist "material" set "PYI_DATA=%PYI_DATA% --add-data %CD%\material;material"
 rem onnxruntime DLLs are collected by PyInstaller's own hook. Do NOT use
 rem --collect-all onnxruntime: its quantization/transformers/tools/datasets
 rem submodules crash PyInstaller's isolated import subprocess (0xC0000005).
@@ -75,7 +76,7 @@ pyinstaller --noconfirm --onedir --windowed ^
   %PYI_DATA% ^
   --add-binary "%PA_DLL%%PA_ADD%" ^
   --collect-all pyttsx3 ^
-  --collect-all pygame ^
+  --collect-all mpv ^
   --collect-all vosk ^
   --collect-all fastembed ^
   --hidden-import onnxruntime ^

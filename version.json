@@ -1,7 +1,10 @@
 {
   "desktop": {
-    "version": "2.7",
-    "notes": "2.7：新增专项训练（任选 A/B/C 篇目、免试音、进度独立）；开放题支持 BGE 语义批改（缺模型时自动回退），历史记录新增分类列与题目内容卡；题目包支持 .solo 与 .zip；手动检查更新会给出结果反馈。",
-    "url": "https://github.com/FreshingAir/SoloTalkZhongKao/releases"
+    "version": "2.8",
+    "notes": "2.8：1、修复一些问题。",
+    "url": "https://github.com/FreshingAir/SoloTalkZhongKao/releases",
+    "setup_url": "https://github.com/FreshingAir/SoloTalk/releases/download/v2.8-desktop/SoloTalk_Setup_2.8.exe",
+    "setup_size": 142113962,
+    "setup_sha256": "f916202746246f8345c74eb77d3c98201a34bfe68f2f95ce9cf8caf84f8c2602"
   }
 }

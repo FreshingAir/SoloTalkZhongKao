@@ -6,7 +6,7 @@ PyQt5
 pyttsx3
 sounddevice
 vosk
-pygame
+python-mpv
 numpy
 scipy
 edge-tts>=7.3.1

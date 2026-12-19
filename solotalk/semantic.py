@@ -106,12 +106,32 @@ def _cosine(vec_a, vec_b):
     return float(np.dot(a, b) / (norm_a * norm_b))
 
 
+def bge_score(cos):
+    """BGE 余弦相似度 → 校准到 0~1 的得分（sigmoid 校准，2.8 批改校准）。
+
+    BGE 的原始 cosine 分布很窄（无关句 ~0.5、同义句 ~0.8），直接线性映射会让
+    “一句不答 / 答非所问”也拿到约 0.7 的底分。这里用 sigmoid(k*(cos-b)) 把
+    0.5 附近压到低分、0.8 以上拉到高分，k/b 与上游 SoloTalk 2.8 的校准参数一致。
+    """
+    import math
+    try:
+        c = float(cos)
+    except (TypeError, ValueError):
+        return 0.0
+    return max(0.0, min(1.0, 1.0 / (1.0 + math.exp(-12.0 * (c - 0.62)))))
+
+
+def _cosine01(vec_a, vec_b):
+    """两向量的余弦相似度 → 校准到 [0, 1]。"""
+    return bge_score(_cosine(vec_a, vec_b))
+
+
 def embedding_cosine_similarity(text1, text2, embedder):
-    """两句英文的语义相似度，归一化到 0~1。"""
+    """两句英文的语义相似度，归一化到 0~1（sigmoid 校准）。"""
     if not text1.strip() or not text2.strip():
         return 0.0
     vecs = list(embedder.embed([text1, text2]))
-    return max(0.0, min(1.0, (_cosine(vecs[0], vecs[1]) + 1.0) / 2.0))
+    return _cosine01(vecs[0], vecs[1])
 
 
 def keyword_semantic_scores(text, keywords_str, embedder,
@@ -122,7 +142,13 @@ def keyword_semantic_scores(text, keywords_str, embedder,
         return 0, len(keywords), []
     vecs = list(embedder.embed([text] + keywords))
     text_vec, kw_vecs = vecs[0], vecs[1:]
-    scores = [max(0.0, min(1.0, (_cosine(text_vec, kw) + 1.0) / 2.0))
-              for kw in kw_vecs]
+    scores = [_cosine01(text_vec, kw) for kw in kw_vecs]
     found = sum(1 for s in scores if s >= threshold)
     return found, len(keywords), scores
+
+
+def release_bge_model():
+    """释放嵌入模型（离开练习页 / 批改结束后调用，降低内存占用）。"""
+    global _embedder, _initialized
+    _embedder = None
+    _initialized = False

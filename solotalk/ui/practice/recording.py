@@ -9,6 +9,7 @@ import numpy as np
 import sounddevice as sd
 
 from ...config import RECORDINGS_DIR, SAMPLE_RATE
+from ..theme import SUB
 
 
 class RecordingMixin:
@@ -17,6 +18,9 @@ class RecordingMixin:
     def _start_recording(self):
         self._audio_frames = []
         self._is_recording = True
+        # 进度条分母交给紧接着的 _set_timer() 用真实秒数填
+        self._rec_total = 0.0
+        self._set_recording_foot(True)
         self._update_skip_label()
         self._update_nav_buttons()
 
@@ -27,10 +31,14 @@ class RecordingMixin:
         self._stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1,
                                       dtype='int16', callback=callback)
         self._stream.start()
-        self.sub_label.setText(self.sub_label.text() + "\n（录音中...）")
+        if getattr(self, "display_stack", None) is None or \
+                self.display_stack.currentWidget() != getattr(self, "video_container", None):
+            self.sub_label.setText("● 录音中…")
+            self.sub_label.setStyleSheet("color:#C0392B; background:transparent;")
 
     def _stop_recording(self):
         self._is_recording = False
+        self._set_recording_foot(False)
         self._update_skip_label()
         self._update_nav_buttons()
         if self._stream:
@@ -40,6 +48,10 @@ class RecordingMixin:
             except Exception:
                 pass
             self._stream = None
+        if getattr(self, "display_stack", None) is None or \
+                self.display_stack.currentWidget() != getattr(self, "video_container", None):
+            self.sub_label.setText("")
+            self.sub_label.setStyleSheet("color:%s; background:transparent;" % SUB)
 
     def stop_recording(self):
         self._stop_recording()

@@ -17,20 +17,23 @@ class PartBMixin:
         for seg_idx, seg in enumerate(self.pkg.partB_secA):
             self._b_moments.append({
                 "t": "secA_prep", "seg": seg_idx,
-                "main": f"对话 {seg_idx + 1} 阅题 (10秒)",
+                "main": f"对话 {seg_idx + 1} 阅题",
                 "sub": self._format_secA_questions(seg),
             })
             self._b_moments.append({
                 "t": "secA_play1", "seg": seg_idx,
-                "main": f"对话 {seg_idx + 1} 第一遍", "sub": "",
+                "main": f"对话 {seg_idx + 1} 第一遍",
+                "sub": self._format_secA_questions(seg),
             })
             self._b_moments.append({
                 "t": "secA_gap", "seg": seg_idx,
-                "main": f"对话 {seg_idx + 1} 第二遍", "sub": "",
+                "main": f"对话 {seg_idx + 1} 第二遍",
+                "sub": self._format_secA_questions(seg),
             })
             self._b_moments.append({
                 "t": "secA_play2", "seg": seg_idx,
-                "main": f"对话 {seg_idx + 1} 第二遍", "sub": "",
+                "main": f"对话 {seg_idx + 1} 第二遍",
+                "sub": self._format_secA_questions(seg),
             })
             for q_idx, q in enumerate(seg.get("questions", [])[:2]):
                 self._b_moments.append({
@@ -46,11 +49,15 @@ class PartBMixin:
         })
         self._b_moments.append({
             "t": "secB_prep",
-            "main": "阅读问题 (15秒)",
+            "main": "阅读问题",
             "sub": self._format_secB_questions(secB),
         })
-        self._b_moments.append({"t": "secB_play1", "main": "听独白第一遍", "sub": ""})
-        self._b_moments.append({"t": "secB_play2", "main": "听独白第二遍", "sub": ""})
+        self._b_moments.append({"t": "secB_play1", "main": "听独白第一遍",
+                                "sub": self._format_secB_questions(secB)})
+        self._b_moments.append({"t": "secB_gap", "main": "听独白第二遍",
+                                "sub": self._format_secB_questions(secB)})
+        self._b_moments.append({"t": "secB_play2", "main": "听独白第二遍",
+                                "sub": self._format_secB_questions(secB)})
         for q_idx in range(len(secB.get("questions", []))):
             self._b_moments.append({
                 "t": "secB_q", "q": q_idx,
@@ -99,7 +106,8 @@ class PartBMixin:
 
         elif t == "secA_play1":
             seg = self.pkg.partB_secA[m["seg"]]
-            self.signal_update_display.emit(m["main"], "")
+            # 朗读对话时也展示该段题目（与阅题阶段一致），便于边听边看题
+            self.signal_update_display.emit(m["main"], self._format_secA_questions(seg))
             # 听选信息为双角色对话：W: 行女声、M: 行男声
             self._play_audio_by_source(
                 seg.get("audio_source_type"), seg.get("tts_text"),
@@ -110,7 +118,7 @@ class PartBMixin:
 
         elif t == "secA_play2":
             seg = self.pkg.partB_secA[m["seg"]]
-            self.signal_update_display.emit(m["main"], "")
+            self.signal_update_display.emit(m["main"], self._format_secA_questions(seg))
             self._play_audio_by_source(
                 seg.get("audio_source_type"), seg.get("tts_text"),
                 seg.get("audio_path"), self._next_partB_step, dialogue=True)
@@ -128,15 +136,19 @@ class PartBMixin:
             self._set_timer(15)
 
         elif t == "secB_play1":
-            self.signal_update_display.emit(m["main"], "")
             secB = self.pkg.partB_secB
+            # 朗读独白时也展示题目（四个问题）
+            self.signal_update_display.emit(m["main"], self._format_secB_questions(secB))
             self._play_audio_by_source(
                 secB.get("audio_source_type"), secB.get("tts_text"),
                 secB.get("audio_path"), self._next_partB_step)
 
+        elif t == "secB_gap":
+            self._set_timer(1)
+
         elif t == "secB_play2":
-            self.signal_update_display.emit(m["main"], "")
             secB = self.pkg.partB_secB
+            self.signal_update_display.emit(m["main"], self._format_secB_questions(secB))
             self._play_audio_by_source(
                 secB.get("audio_source_type"), secB.get("tts_text"),
                 secB.get("audio_path"), self._next_partB_step)
@@ -148,7 +160,9 @@ class PartBMixin:
 
     # ---------- 逐题作答（8 秒） ----------
     def _record_secA_answer(self, seg, q):
-        self.signal_update_display.emit(f"请回答 (8秒)", "")
+        qs = self.pkg.partB_secA[seg].get("questions", [])[:2] if seg < len(self.pkg.partB_secA) else []
+        qtext = self._format_secA_q(qs[q]) if q < len(qs) else ""
+        self.signal_update_display.emit("请回答", qtext)
         self._start_recording()
         self._set_timer(8, lambda: self._finish_secA_answer(seg, q))
 
@@ -162,7 +176,10 @@ class PartBMixin:
         self._next_partB_step()
 
     def _record_secB_answer(self, q):
-        self.signal_update_display.emit(f"请回答 (8秒)", "")
+        # 作答时也展示当前问题（与 Part B 其他读出环节一致，便于对照）
+        qs = self.pkg.partB_secB.get("questions", [])
+        qtext = qs[q].get("question_text", "") if q < len(qs) else ""
+        self.signal_update_display.emit("请回答", qtext)
         self._start_recording()
         self._set_timer(8, lambda: self._finish_secB_answer(q))
 

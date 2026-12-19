@@ -16,7 +16,8 @@ from ..theme import ICON_OK, ICON_WARN, notify
 class EvaluationMixin:
     def _on_exam_finished(self):
         self._exam_active = False
-        self.start_btn.setEnabled(True)
+        self._clear_timer_ui()
+        self._update_start_button_state()
         self._stop_video()
         self._update_nav_buttons()
         self._restore_window()

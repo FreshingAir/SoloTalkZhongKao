@@ -664,6 +664,38 @@ class FluentMessageDialog(QDialog):
         self.clicked_key = key
         self.accept()
 
+    @classmethod
+    def information(cls, parent, title, text, buttons=None, default=None):
+        dlg = cls(parent, title, text, icon=ICON_INFO, icon_color="#0A9BE0",
+                  buttons=buttons or (("知道了", "primary", "ok"),),
+                  default_key=default or (buttons[0][2] if buttons else "ok"))
+        dlg.exec_()
+        return dlg.clicked_key
+
+    @classmethod
+    def warning(cls, parent, title, text, buttons=None, default=None):
+        dlg = cls(parent, title, text, icon=ICON_WARN, icon_color="#E6A23C",
+                  buttons=buttons or (("知道了", "primary", "ok"),),
+                  default_key=default or (buttons[0][2] if buttons else "ok"))
+        dlg.exec_()
+        return dlg.clicked_key
+
+    @classmethod
+    def critical(cls, parent, title, text, buttons=None, default=None):
+        dlg = cls(parent, title, text, icon=ICON_WARN, icon_color="#E5524A",
+                  buttons=buttons or (("知道了", "primary", "ok"),),
+                  default_key=default or (buttons[0][2] if buttons else "ok"))
+        dlg.exec_()
+        return dlg.clicked_key
+
+    @classmethod
+    def question(cls, parent, title, text, buttons=None, default=None):
+        dlg = cls(parent, title, text, icon=ICON_INFO, icon_color="#0A9BE0",
+                  buttons=buttons or (("知道了", "primary", "ok"),),
+                  default_key=default or (buttons[0][2] if buttons else "ok"))
+        dlg.exec_()
+        return dlg.clicked_key
+
 
 def ask(parent, title, message, informative="", icon=ICON_WARN,
         ok_text="确定", cancel_text="取消", danger=False):
@@ -746,3 +778,7 @@ QScrollBar::handle:horizontal {{ background:#CBD9E4; border-radius:5px; min-widt
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width:0; }}
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background:transparent; }}
 """
+
+
+# FluentMessageDialog 的 information / warning / critical / question 快捷方法
+# 已作为类方法定义在 FluentMessageDialog 内（见上文）。

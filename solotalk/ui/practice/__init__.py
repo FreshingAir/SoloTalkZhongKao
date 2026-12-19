@@ -4,7 +4,7 @@
 PracticePage 由若干职责单一的 Mixin 组合而成，避免单文件过长：
 
     page.PracticePage        页面骨架、状态机调度、试音、计时器、导航、退出
-    audio.AudioMixin         TTS 生成与 pygame 音频播放
+    audio.AudioMixin         TTS 生成与 mpv 音频/视频播放
     recording.RecordingMixin 麦克风录音与 wav 落盘
     progress.ProgressMixin   未完成进度的保存 / 恢复
     evaluation_flow.EvaluationMixin 考试结束后的离线批改与历史记录落盘

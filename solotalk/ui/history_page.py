@@ -3,6 +3,8 @@
 
 import os
 import json
+import tempfile
+import zipfile
 from pathlib import Path
 
 from PyQt5.QtWidgets import *
@@ -18,6 +20,10 @@ from .theme import (ACCENT, ACCENT_DEEP, ACCENT_SOFT, BG_BOT, BG_TOP, BD, CARD,
                     DIV, ICON_CHART, ICON_DOC, ICON_WARN, LINE, MUTED, SUB, TEXT,
                     ask, bind_font, card, hline, label, notify, panel, score_color,
                     score_row, secondary_button, svg_pixmap)
+
+
+# 历史详情按需解压原题目包的缓存：(package_file, mtime) -> 临时目录
+_PKG_EXTRACT_CACHE = {}
 
 
 class _HistRow(QTreeWidgetItem):
@@ -258,11 +264,21 @@ class HistoryPage(QWidget):
             return
         scheme_key = data.get('scheme_key') or temp_pkg.meta.get('scheme', DEFAULT_SCHEME)
         parts = data.get('parts') if data.get('mode') == 'special' else None
+
+        # 选择重新批改的槽位（全部勾选默认；可选部分重批）
+        selection = self._ask_reevaluate_selection(recs)
+        if selection is None:
+            return
+        existing = data.get('evaluation') or {}
         try:
-            data['evaluation'] = evaluate_recordings(sess, temp_pkg, vosk_model)
-            data['evaluation']['scores'] = compute_scores(
-                data['evaluation'], scheme_key, parts)
+            new_eval = evaluate_recordings(sess, temp_pkg, vosk_model,
+                                           existing_eval=existing,
+                                           selection=selection)
+            new_eval['scores'] = compute_scores(new_eval, scheme_key, parts)
+            data['evaluation'] = new_eval
             data['scheme_key'] = str(scheme_key)
+            import datetime as _dt
+            data['graded_at'] = _dt.datetime.now().isoformat()
             with open(path, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=2, ensure_ascii=False, default=str)
         except Exception as e:
@@ -270,6 +286,59 @@ class HistoryPage(QWidget):
             return
         notify(self, "完成", "重新批改已完成。")
         self.load_history()
+
+    def _ask_reevaluate_selection(self, recs):
+        """弹窗勾选要重新批改的槽位；返回 selection 字典，取消返回 None。
+
+        槽位：{"partA": True, "partB_secA": True, "partB_secB": True,
+               "partC_secA": True, "partC_secB": True}；全部勾选等价于全量重批。
+        """
+        items = []
+        if recs.get('partA'):
+            items.append(("partA", "Part A 模仿朗读", "#1565C0"))
+        if any(recs.get('partB_secA') or []):
+            items.append(("partB_secA", "Part B SecA 听选信息", "#a04a4a"))
+        if any(recs.get('partB_secB') or []):
+            items.append(("partB_secB", "Part B SecB 回答问题", "#a04a4a"))
+        if recs.get('partC_secA'):
+            items.append(("partC_secA", "Part C SecA 信息转述", "#8a6d1f"))
+        if any(recs.get('partC_secB') or []):
+            items.append(("partC_secB", "Part C SecB 询问信息", "#8a6d1f"))
+        if not items:
+            notify(self, "无可批改内容", "该记录没有可重新批改的录音。", icon=ICON_WARN)
+            return None
+        dlg = QDialog(self)
+        dlg.setWindowTitle("选择重新批改的部分")
+        dlg.setWindowFlags(dlg.windowFlags() & ~Qt.WindowContextHelpButtonHint)
+        dlg.setMinimumWidth(400)
+        dlg.setObjectName("rgRoot")
+        dlg.setStyleSheet(
+            f"#rgRoot {{ background:qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            f" stop:0 {BG_TOP}, stop:1 {BG_BOT}); }}")
+        root = QVBoxLayout(dlg)
+        root.setContentsMargins(24, 20, 24, 18)
+        root.setSpacing(10)
+        root.addWidget(label("选择重新批改的部分", 16, TEXT, medium=True, wrap=False))
+        root.addWidget(label("勾选要重新批改的部分，未勾选的保持原评分。", 12, MUTED, wrap=True))
+        cards = []
+        for key, text, color in items:
+            cb = QCheckBox(text)
+            cb.setChecked(True)
+            bind_font(cb, 13)
+            cb.setStyleSheet(f"QCheckBox {{ color:{color}; padding:6px 4px; }}")
+            root.addWidget(cb)
+            cards.append((key, cb))
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        foot.addWidget(secondary_button("取消", dlg.reject))
+        foot.addWidget(secondary_button("确定", dlg.accept))
+        root.addLayout(foot)
+        if dlg.exec_() != QDialog.Accepted:
+            return None
+        selection = {key: True for key, cb in cards if cb.isChecked()}
+        if not selection:
+            return None
+        return selection
 
     # ---------- 详情 ----------
     def view_detail(self, item):
@@ -417,6 +486,19 @@ class HistoryPage(QWidget):
             rec = (pa.get('recognized') or '').strip()
             cv.addWidget(self._quote(rec or "（未识别到朗读内容）"))
             bv.addWidget(self._section_card("Part A 模仿朗读", "#1565C0", content))
+        # Part A 参考答案原文
+        _pkg = data.get("package_data") or {}
+        _pa = _pkg.get("partA", {}) or {}
+        if _on("A") and (_pa.get("hidden_text") or "").strip():
+            content = QWidget()
+            content.setStyleSheet("background:transparent;")
+            pv = QVBoxLayout(content)
+            pv.setContentsMargins(0, 0, 0, 0)
+            pv.setSpacing(6)
+            pv.addWidget(self._quote_plain(_pa["hidden_text"].strip()))
+            if _pa.get("audio"):
+                pv.addWidget(self._media_replay(_pa["audio"], data, label="Part A 原文回放"))
+            bv.addWidget(self._section_card("Part A 原文（参考答案）", "#1565C0", content))
 
         # ---- Part B SecA / SecB ----
         secA = ev.get('partB_secA') or []
@@ -439,7 +521,8 @@ class HistoryPage(QWidget):
                     pts, per, score_color(pts, per), ACCENT,
                     extra=f"匹配度 {sim * 100:.0f}%"))
                 cv.addWidget(self._answer_block(it.get('recognized'),
-                                                it.get('correct')))
+                                                it.get('correct'),
+                                                corrects=it.get('corrects')))
             bv.addWidget(self._section_card("Part B SecA 听选信息", "#a04a4a", content))
 
         secB = ev.get('partB_secB') or []
@@ -461,7 +544,8 @@ class HistoryPage(QWidget):
                     f"问题 {it.get('q', '?')}", pts, per,
                     score_color(pts, per), ACCENT, extra=f"匹配度 {sim * 100:.0f}%"))
                 cv.addWidget(self._answer_block(it.get('recognized'),
-                                                it.get('correct')))
+                                                it.get('correct'),
+                                                corrects=it.get('corrects')))
             bv.addWidget(self._section_card("Part B SecB 回答问题", "#a04a4a", content))
 
         # ---- Part C ----
@@ -475,6 +559,16 @@ class HistoryPage(QWidget):
             cv.addWidget(self._metric_row("要点覆盖", str(pcA.get('coverage', '0/0')), ""))
             rec = (pcA.get('recognized') or '').strip()
             cv.addWidget(self._quote(rec or "（未识别到转述内容）"))
+            pts = pcA.get('points') or []
+            if pts:
+                for pi, pv in enumerate(pts):
+                    try:
+                        pvf = float(pv)
+                    except (TypeError, ValueError):
+                        pvf = 0.0
+                    cv.addWidget(self._metric_row(
+                        f"要点 {pi + 1}", f"{pvf * 100:.0f}%",
+                        "已覆盖" if pvf >= 0.80 else "未覆盖"))
             bv.addWidget(self._section_card("Part C SecA 信息转述", "#8a6d1f", content))
 
         pcB = ev.get('partC_secB') or []
@@ -496,7 +590,8 @@ class HistoryPage(QWidget):
                     f"提问 {it.get('q', '?')}", pts, per,
                     score_color(pts, per), ACCENT, extra=f"匹配度 {sim * 100:.0f}%"))
                 cv.addWidget(self._answer_block(it.get('recognized'),
-                                                it.get('correct')))
+                                                it.get('correct'),
+                                                corrects=it.get('corrects')))
             bv.addWidget(self._section_card("Part C SecB 询问信息", "#8a6d1f", content))
 
         # ---- 题目内容（原文与参考答案全览） ----
@@ -578,6 +673,50 @@ class HistoryPage(QWidget):
         v.addWidget(label(text, 13, "#2C3E50", selectable=True))
         return f
 
+    def _quote_plain(self, text):
+        f, v = panel("#F8FBFD", "#E6EEF5", margins=(12, 9, 12, 9))
+        v.addWidget(label(text, 13, "#2C3E50", selectable=True, wrap=True))
+        return f
+
+    def _resolve_pkg_media(self, rel, data):
+        """题目内容卡里的相对媒体名 → 实际文件路径（原文回放用）。
+
+        ① meta['temp_dir']：本次运行解压出来的目录；
+        ② 历史里的 package_file → 懒解压一次，结果缓存在模块级缓存。
+        """
+        if not rel:
+            return None
+        if os.path.isabs(rel) and os.path.isfile(rel):
+            return rel
+        meta = (data.get("package_data") or {}).get("meta") or {}
+        temp_dir = meta.get("temp_dir")
+        if temp_dir:
+            p = os.path.join(temp_dir, rel)
+            if os.path.isfile(p):
+                return p
+        pkg_file = meta.get("package_file") or data.get("package_file")
+        if pkg_file and os.path.isfile(pkg_file):
+            try:
+                key = (pkg_file, os.path.getmtime(pkg_file))
+                d = _PKG_EXTRACT_CACHE.get(key)
+                if d is None:
+                    d = tempfile.mkdtemp(prefix="solotalk_hist_")
+                    with zipfile.ZipFile(pkg_file, "r") as zf:
+                        zf.extractall(d)
+                    _PKG_EXTRACT_CACHE[key] = d
+                p = os.path.join(d, rel)
+                if os.path.isfile(p):
+                    return p
+            except Exception:
+                return None
+        return None
+
+    def _media_replay(self, rel, data, label="原文回放", width=252):
+        """原文回放：点击内嵌播放（有音频文件时），否则尝试用系统播放器打开。"""
+        from .replay import AudioReplayWidget
+        return AudioReplayWidget(lambda: self._resolve_pkg_media(rel, data),
+                                 label=label, width=width)
+
     def _pkg_content_card(self, data, on):
         """题目内容卡片：原文 / 听力文本 / 参考答案全览（专项训练只显示选中篇目）。"""
         pkg = data.get("package_data") or {}
@@ -617,7 +756,12 @@ class HistoryPage(QWidget):
                 for qi, q in enumerate(seg.get("questions", []) or []):
                     lines.append(f"　问题{qi + 1}：{q.get('question_text', '')}"
                                  f"（参考答案：{q.get('correct_option_text', '')}）")
+                if seg.get("audio"):
+                    cv.addWidget(self._media_replay(seg["audio"], data,
+                                                    label=f"对话 {i + 1} 原文回放"))
             secB = pkg.get("partB_secB") or {}
+            if secB.get("audio"):
+                cv.addWidget(self._media_replay(secB["audio"], data, label="独白原文回放"))
             if (secB.get("tts_text") or "").strip():
                 lines.append(f"独白：{secB['tts_text'].strip()}")
             for qi, q in enumerate(secB.get("questions", []) or []):
@@ -642,7 +786,7 @@ class HistoryPage(QWidget):
 
         return card_w if added[0] else None
 
-    def _answer_block(self, recognized, correct):
+    def _answer_block(self, recognized, correct, corrects=None):
         w = QWidget()
         w.setStyleSheet("background:transparent;")
         v = QVBoxLayout(w)
@@ -650,6 +794,10 @@ class HistoryPage(QWidget):
         v.setSpacing(4)
         v.addWidget(label(f"你的回答：{recognized or '（未识别到内容）'}", 12, SUB,
                           selectable=True))
-        if correct:
-            v.addWidget(label(f"参考答案：{correct}", 12, ACCENT_DEEP, selectable=True))
+        refs = [str(x).strip() for x in (corrects or []) if str(x).strip()]
+        if not refs and correct:
+            refs = [str(correct).strip()]
+        if refs:
+            text = "\n".join(f"{i + 1}. {r}" for i, r in enumerate(refs))
+            v.addWidget(label(f"参考答案：{text}", 12, ACCENT_DEEP, selectable=True))
         return w

@@ -12,6 +12,20 @@ QQ 群：1091799764
 
 哔哩哔哩个人主页：[晖落然的个人空间-晖落然个人主页-哔哩哔哩视频](https://space.bilibili.com/1667914290)
 
+## 2.8 新增功能
+
+1、**拖入题目包**：把 `.solo` / `.zip` 拖进窗口即可打开（整窗显示「松开即可添加」提示），松手后四选一：练习 / 模考 / 专项训练 / 编辑。
+
+2、**批改校准**：语义相似度经 sigmoid 校准到 0~1（不再有“一句不答也有底分”）；识别失败/占位文本如实归零；Part A 参考答案不再因标点、缩写、数字误扣分；开放题支持多版本参考答案取最优；Part C 转述逐条要点给出得分。
+
+3、**麦克风测试**：首页右上角独立入口，录 5 秒并自动回放，不占开场流程。
+
+4、**一键自动更新**：检查更新后可直接「立即更新」，自动测速选择最快下载源、断点续传、校验 sha256 后打开安装包。
+
+5、**历史记录增强**：可按篇目/槽位重新批改；详情页增加原文回放（题目原音频）、多版本参考答案、要点逐条得分与题目内容卡片。
+
+6、**播放后端改为 mpv**：`libmpv-2.dll` + `python-mpv` 取代 pygame，音频/视频统一走 mpv；Part A 支持视频播放（听短文看视频、朗读时静音叠加画面、时长 mpv 探测）；「更多 → 模型检查」可下载/重装 mpv 组件（含 `vulkan-1.dll` 与 CPU 版本选择）。
+
 ## 适用人群：
 
 1、想提前体验中考英语听说但学校还未购买E听说E卡的学生
@@ -215,17 +229,24 @@ solotalk/
 ├─ win_key_blocker.py    模考期间屏蔽 Win / Alt+Tab
 ├─ tts.py                语音合成：edge-tts 优先，失败回退系统 SAPI5
 ├─ asr.py                Vosk 离线识别与模型加载
-├─ scoring.py            Levenshtein WER / Jaccard / 要点覆盖 + 分数换算
+├─ scoring.py            Levenshtein WER / Jaccard / 要点覆盖 + 逐条要点得分 + 分数换算
 ├─ models.py             SoloPackage（.solo 题目包）与 PracticeSession
-├─ evaluation.py         一次练习会话的离线批改
-├─ updater.py            版本更新检查（多源回退）
+├─ evaluation.py         一次练习会话的离线批改（多版本答案 / 部分重批 / 进度回调）
+├─ semantic.py           BGE 语义相似度（sigmoid 校准）
+├─ mpv_backend.py        mpv 播放后端（libmpv-2.dll + python-mpv，嵌入窗口 / 时长探测 / 回放实例）
+├─ models_mgr.py         模型/组件管理：路径、状态、多源下载（测速 / 断点续传 / 解压校验）
+├─ updater.py            版本更新检查（多源回退）+ 一键自动更新下载（测速 / 断点续传）
 └─ ui/
-   ├─ main_window.py     主窗口：页面堆叠、关闭确认、更新弹窗
-   ├─ home_page.py       首页：编辑 / 练习 / 模考 / 历史 入口
+   ├─ main_window.py     主窗口：页面堆叠、关闭确认、拖放导入、更新弹窗、自动更新
+   ├─ home_page.py       首页：练习 / 模考 / 编辑 / 历史 / 专项训练入口 + 麦克风测试
+   ├─ drop_overlay.py    拖入题目包的「松手即可添加」蒙层提示
+   ├─ mic_test.py        麦克风测试对话框
+   ├─ replay.py          历史详情里的原文回放控件（mpv）
+   ├─ model_setup.py     组件安装向导/下载对话框 + 状态条 + 后台补下任务
    ├─ editor/            编辑模式：page + Part A / B / C 子编辑器
    ├─ practice/          练习与模考：page + 音频 / 录音 / 进度 / Part A-C / 批改 各 Mixin
-   ├─ history_page.py    历史记录：列表、详情、重新批改、删除
-   └─ more_page.py       更多：关于 / 更新下载 / 使用须知
+   ├─ history_page.py    历史记录：列表、详情、按篇目重新批改、原文回放、删除
+   └─ more_page.py       更多：个性化 / 模型检查 / 关于 / 更新下载 / 使用须知
 ```
 
 依赖方向自上而下单向流动，`ui` 之外的模块不依赖界面，可独立测试；`ui/practice` 中的 `PracticePage` 由若干职责单一的 Mixin 组合而成，便于按功能定位代码。

@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-"""更多页：左侧导航 + 右侧单栏内容（个性化 / 关于 / 更新&下载 / 意见反馈 / 使用须知）。"""
+"""更多页：左侧导航 + 右侧单栏内容（个性化 / 模型检查 / 关于 / 更新&下载 / 意见反馈 / 使用须知 / 文件关联）。"""
+
+import os
 
 from PyQt5.QtWidgets import *
 from PyQt5.QtCore import *
@@ -9,10 +11,11 @@ from .. import file_assoc
 from ..config import APP_VERSION
 from ..paths import resolve_resource_file
 from ..settings import save_settings
-from .theme import (ACCENT, ACCENT_DEEP, ACCENT_SOFT, CARD, FluentSelect, ICON_CHAT,
+from .theme import (ACCENT, ACCENT_DEEP, ACCENT_SOFT, BD, CARD, FluentMessageDialog,
+                    FluentSelect, ICON_CHAT,
                     ICON_DOC, ICON_DOWNLOAD, ICON_GEAR, ICON_INFO, ICON_OK, ICON_PKG,
-                    ICON_WARN, SUB, TEXT, _UI_FONT, available_font_choices, bind_font,
-                    notify, svg_pixmap)
+                    ICON_WARN, MUTED, SUB, TEXT, _UI_FONT, available_font_choices,
+                    bind_font, notify, svg_pixmap)
 
 # 外链集中在此，日后改地址只改这一处
 REPO_URL = "https://github.com/FreshingAir/SoloTalkZhongKao"
@@ -28,11 +31,12 @@ LABEL_W = 96
 class MorePage(QWidget):
     NAV_ITEMS = [
         (ICON_GEAR, "个性化"),
+        (ICON_PKG, "模型检查"),
         (ICON_INFO, "关于"),
         (ICON_DOWNLOAD, "更新&下载地址"),
         (ICON_CHAT, "意见反馈"),
         (ICON_DOC, "使用须知&声明"),
-        (ICON_PKG, "文件关联"),
+        (ICON_GEAR, "文件关联"),
     ]
 
     def __init__(self, main_window):
@@ -101,6 +105,7 @@ class MorePage(QWidget):
 
         self.stack = QStackedWidget()
         self.stack.addWidget(self._scroll(self._page_personalize()))
+        self.stack.addWidget(self._scroll(self._page_models()))
         self.stack.addWidget(self._scroll(self._page_about()))
         self.stack.addWidget(self._scroll(self._page_update()))
         self.stack.addWidget(self._scroll(self._page_feedback()))
@@ -115,6 +120,11 @@ class MorePage(QWidget):
     def _on_nav(self, row):
         if 0 <= row < self.stack.count():
             self.stack.setCurrentIndex(row)
+        if row == 1:
+            try:
+                self._refresh_model_page()
+            except Exception:
+                pass
         if row == len(self.NAV_ITEMS) - 1:
             self._refresh_assoc()
 
@@ -230,6 +240,246 @@ class MorePage(QWidget):
                           else self._secondary_btn(btn_label, slot))
         row.addStretch(1)
         return row
+
+    # ---------- 模型检查 ----------
+    def _page_models(self):
+        """组件状态 + 存放路径管理。
+
+        三个组件不随安装包分发，首次启动按需下载；这里可以查看各自是否装好、
+        版本/体积、所在目录，改存放根目录（改完立即逐个校验），以及单独重装。
+        """
+        from .. import models_mgr as _mm
+        w, v = self._page()
+        v.addWidget(self._heading("模型检查"))
+        v.addWidget(self._para(
+            "语音识别、语义评分、播放这三个组件不随安装包分发，首次启动时按需下载；"
+            "下载一次即可离线使用。这里可查看状态与版本、更改存放目录、单独重装。",
+            13, "#7f8c8d"))
+
+        v.addWidget(self._sub("存放路径"))
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.ed_model_root = QLineEdit()
+        self.ed_model_root.setReadOnly(False)
+        self.ed_model_root.setPlaceholderText("选择组件存放的根目录")
+        self.ed_model_root.setStyleSheet(
+            "QLineEdit { border:1px solid #d5dee6; border-radius:8px; padding:7px 10px;"
+            " background:white; color:#2c3e50; font-size:13px; }"
+            "QLineEdit:focus { border:1px solid #66CCFF; }")
+        self.ed_model_root.setMinimumHeight(36)
+        btn_browse = self._ghost_btn("浏览…", self._browse_model_root)
+        btn_apply = self._ghost_btn("应用并校验", self._apply_model_root, primary=True)
+        row.addWidget(self.ed_model_root, 1)
+        row.addWidget(btn_browse)
+        row.addWidget(btn_apply)
+        v.addLayout(row)
+        v.addWidget(self._para(
+            "默认与程序同目录（和 recordings / history 同级）；程序目录不可写时自动改到"
+            " %LOCALAPPDATA%\\SoloTalk\\models。改到新目录后会立即校验三个组件是否完好，"
+            "缺失的可直接下载到新目录。"
+            "想让某个组件单独放（比如 bge 放移动硬盘），用该组件卡片上的「更改路径」——"
+            "单独指定的优先于上面的统一路径。", 12, "#7f8c8d"))
+        self.lb_model_hint = self._para("", 12, "#7f8c8d")
+        v.addWidget(self.lb_model_hint)
+
+        self.box_model_cards = QVBoxLayout()
+        self.box_model_cards.setSpacing(10)
+        v.addLayout(self.box_model_cards)
+
+        btn_refresh = self._ghost_btn("重新检测", self._refresh_model_page)
+        rrow = QHBoxLayout()
+        rrow.addStretch(1)
+        rrow.addWidget(btn_refresh)
+        v.addLayout(rrow)
+        v.addStretch(1)
+
+        self._refresh_model_page()
+        return w
+
+    def _ghost_btn(self, label, slot, primary=False):
+        b = QPushButton(label)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setFixedHeight(36)
+        b.setMinimumWidth(116)
+        bind_font(b, 13, medium=primary)
+        b.setStyleSheet(FluentMessageDialog._btn_qss("primary" if primary else "secondary"))
+        b.clicked.connect(lambda _checked=False: slot())
+        return b
+
+    def _clear_layout(self, lay):
+        while lay.count():
+            it = lay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+            else:
+                sub = it.layout()
+                if sub is not None:
+                    self._clear_layout(sub)
+
+    def _refresh_model_page(self):
+        """重新读取三个组件状态并重建卡片（改路径 / 下载 / 手动检测后调用）。"""
+        from .. import models_mgr as _mm
+        try:
+            root = _mm.get_model_root()
+        except Exception:
+            root = ""
+        if hasattr(self, "ed_model_root"):
+            self.ed_model_root.setText(root)
+        if not hasattr(self, "box_model_cards"):
+            return
+        self._clear_layout(self.box_model_cards)
+        oks = []
+        for key in _mm.COMPONENT_ORDER:
+            try:
+                st = _mm.component_status(key)
+            except Exception as e:
+                print(f"[MODEL] 状态检查失败 {key}: {e}")
+                continue
+            oks.append((_mm.COMPONENT_META[key]["name"], st["ok"]))
+            self.box_model_cards.addWidget(self._model_card(st))
+        if hasattr(self, "lb_model_hint"):
+            if oks:
+                good = sum(1 for _, ok in oks if ok)
+                miss = "、".join(n for n, ok in oks if not ok)
+                self.lb_model_hint.setText(
+                    f"已校验：{good}/{len(oks)} 个组件就位"
+                    + (f"；缺失 {miss}，可在下方点「下载」安装到当前目录。" if miss else "。"))
+            else:
+                self.lb_model_hint.setText("")
+
+    def _model_card(self, st):
+        from .. import models_mgr as _mm
+        card = QFrame()
+        card.setObjectName("mcCard")
+        card.setStyleSheet(
+            f"QFrame#mcCard {{ background:{CARD}; border:1px solid {BD};"
+            f" border-radius:12px; }}")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(16, 14, 16, 12)
+        lay.setSpacing(7)
+
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        name = QLabel(st["name"])
+        bind_font(name, 15, medium=True)
+        name.setStyleSheet(f"color:{TEXT};")
+        head.addWidget(name)
+        head.addStretch(1)
+        ok = bool(st["ok"])
+        chip = QLabel("正常" if ok else "未安装")
+        chip.setAlignment(Qt.AlignCenter)
+        chip.setFixedSize(62, 24)
+        bind_font(chip, 12)
+        bg, fg, bd = (("#E7F6EC", "#1E8449", "#B7E1C7") if ok
+                      else ("#FDECEC", "#C0392B", "#F5C6C6"))
+        chip.setStyleSheet(
+            f"background:{bg}; color:{fg}; border:1px solid {bd}; border-radius:12px;")
+        head.addWidget(chip)
+        lay.addLayout(head)
+
+        desc = QLabel(st["desc"])
+        bind_font(desc, 12)
+        desc.setStyleSheet(f"color:{MUTED};")
+        desc.setWordWrap(True)
+        lay.addWidget(desc)
+
+        _ver = st["version"]
+        if ok and st["key"] in ("vosk", "bge") and os.path.isdir(st["path"] or ""):
+            _sz = _mm._human_size(_mm.dir_size(st["path"]))
+            if _sz:
+                _ver = f"{_ver} · {_sz}"
+        vl = QLabel(f"版本 / 体积：{_ver}")
+        bind_font(vl, 12)
+        vl.setStyleSheet(f"color:{SUB};")
+        vl.setWordWrap(True)
+        lay.addWidget(vl)
+        path_lb = QLabel(f"路径：{st['path'] or '—'}"
+                         f"{'（单独指定）' if st.get('custom') else ''}")
+        bind_font(path_lb, 12)
+        path_lb.setStyleSheet(f"color:{SUB};")
+        path_lb.setWordWrap(True)
+        path_lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lay.addWidget(path_lb)
+        if not ok:
+            dl = QLabel(f"说明：{st['detail']}")
+            bind_font(dl, 12)
+            dl.setStyleSheet("color:#C0392B;")
+            dl.setWordWrap(True)
+            lay.addWidget(dl)
+
+        brow = QHBoxLayout()
+        brow.setSpacing(10)
+        brow.addStretch(1)
+        key = st["key"]
+
+        def _download(_k=key):
+            from .model_setup import ModelSetupDialog
+            dlg = ModelSetupDialog([_k], self)
+            dlg.exec_()
+            self._refresh_model_page()
+
+        def _open_dir(_p=st["path"]):
+            d = _p if os.path.isdir(_p or "") else _mm.get_model_root()
+            if not os.path.isdir(d):
+                FluentMessageDialog(self, "目录不存在", f"目录不存在：{d}",
+                                    buttons=(("知道了", "primary", "ok"),)).exec_()
+                return
+            QDesktopServices.openUrl(QUrl.fromLocalFile(d))
+
+        def _manual(_u=st["home"]):
+            if _u:
+                QDesktopServices.openUrl(QUrl(_u))
+
+        def _pick_dir(_k=key):
+            cur = st["path"] or _mm.get_component_root(_k)
+            d = QFileDialog.getExistingDirectory(
+                self, f"选择「{_mm.COMPONENT_META[_k]['name']}」的存放位置",
+                cur if os.path.isdir(cur or "") else (_mm.get_model_root() or "."))
+            if not d:
+                return
+            okk, msg = _mm.set_component_root(_k, d)
+            self._refresh_model_page()
+            if not okk:
+                FluentMessageDialog(self, "切换失败", msg,
+                                    buttons=(("知道了", "primary", "ok"),)).exec_()
+
+        def _reset_dir(_k=key):
+            _mm.clear_component_root(_k)
+            self._refresh_model_page()
+
+        brow.addWidget(self._ghost_btn("下载" if not ok else "重新下载", _download,
+                                       primary=not ok))
+        brow.addWidget(self._ghost_btn("打开目录", _open_dir))
+        brow.addWidget(self._ghost_btn("更改路径", _pick_dir))
+        if st.get("custom"):
+            brow.addWidget(self._ghost_btn("恢复默认", _reset_dir))
+        if not ok:
+            brow.addWidget(self._ghost_btn("手动下载页", _manual))
+        lay.addLayout(brow)
+        return card
+
+    def _browse_model_root(self):
+        from .. import models_mgr as _mm
+        cur = self.ed_model_root.text().strip() or _mm.get_model_root()
+        d = QFileDialog.getExistingDirectory(self, "选择组件存放目录", cur)
+        if not d:
+            return
+        self.ed_model_root.setText(d)
+        self._apply_model_root()
+
+    def _apply_model_root(self):
+        from .. import models_mgr as _mm
+        path = self.ed_model_root.text().strip()
+        ok, msg = _mm.set_model_root(path)
+        self._refresh_model_page()
+        if not ok:
+            FluentMessageDialog(self, "切换失败", msg,
+                                informative="请选择已存在且可写的目录。",
+                                buttons=(("知道了", "primary", "ok"),)).exec_()
+            return
+        print(f"[MODEL] 用户修改组件存放目录：{msg}")
 
     # ---------- 个性化 ----------
     def _page_personalize(self):
@@ -358,7 +608,8 @@ class MorePage(QWidget):
     def _page_update(self):
         w, v = self._page()
         v.addWidget(self._heading("版本更新"))
-        v.addWidget(self._para("仅提示新版本，不自动下载或替换；需要时前往发布页手动下载。",
+        v.addWidget(self._para("发现新版本后可点「立即更新」自动下载安装包（带进度、断点续传、校验完整性）；"
+                               "也可以前往发布页手动下载。",
                                13, "#7f8c8d"))
 
         v.addWidget(self._para(f"当前版本：SoloTalk 中考版 {APP_VERSION}", size=15))

@@ -25,7 +25,7 @@ echo  [1/4] Installing build & runtime dependencies
 echo ================================================
 python -m pip install --upgrade pip
 python -m pip install --upgrade nuitka ordered-set zstandard imageio
-python -m pip install PyQt5 pyttsx3 sounddevice vosk pygame numpy scipy edge-tts fastembed onnxruntime
+python -m pip install PyQt5 pyttsx3 sounddevice vosk python-mpv numpy scipy edge-tts fastembed onnxruntime
 if errorlevel 1 goto :fail
 
 rem ---- PyQt5-Qt5 ships an old MSVCP140.dll (14.26). Loading it before
@@ -67,7 +67,7 @@ set CCFLAGS=/Zm800
 set FLAGS=--standalone --enable-plugin=pyqt5 --low-memory --msvc=latest --assume-yes-for-downloads
 set FLAGS=%FLAGS% --windows-console-mode=disable --output-dir=build
 set FLAGS=%FLAGS% --include-package=vosk
-set FLAGS=%FLAGS% --include-package=pygame
+set FLAGS=%FLAGS% --include-package=mpv
 set FLAGS=%FLAGS% --include-package=sounddevice
 set FLAGS=%FLAGS% --include-package=edge_tts
 set FLAGS=%FLAGS% --include-package-data=edge_tts
@@ -82,6 +82,7 @@ set HAVE_BGE=
 if exist "bge-small-en-v1.5\model_optimized.onnx" set HAVE_BGE=1
 if exist "bge-small-en-v1.5\onnx\model.onnx" set HAVE_BGE=1
 if defined HAVE_BGE set FLAGS=%FLAGS% --include-data-dir=bge-small-en-v1.5=bge-small-en-v1.5
+if exist "material" set FLAGS=%FLAGS% --include-data-dir=material=material
 
 python -m nuitka %FLAGS% main.py
 if errorlevel 1 goto :fail

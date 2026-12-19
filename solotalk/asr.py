@@ -18,13 +18,22 @@ except ImportError:
     VOSK_AVAILABLE = False
 
 
+_model_cache = None
+_model_cache_path = None
+
+
 def load_vosk_model():
-    """加载 Vosk 模型；不可用时返回 None。"""
+    """加载 Vosk 模型；不可用时返回 None（同一路径只加载一次）。"""
+    global _model_cache, _model_cache_path
     if not VOSK_AVAILABLE:
         return None
     if not os.path.exists(MODEL_PATH):
         return None
-    return Model(MODEL_PATH)
+    if _model_cache is not None and _model_cache_path == MODEL_PATH:
+        return _model_cache
+    _model_cache = Model(MODEL_PATH)
+    _model_cache_path = MODEL_PATH
+    return _model_cache
 
 
 def recognize_audio_file(filepath, model):

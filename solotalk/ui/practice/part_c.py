@@ -27,7 +27,7 @@ class PartCMixin:
                 "你将听到一段介绍。请根据所听到的内容和提示，在60秒钟内转述内容，包含全部要点。",
                 self._next_partC_step)
         elif s == 1:
-            self.signal_update_display.emit("阅读要点提示 (15秒)",
+            self.signal_update_display.emit("阅读要点提示",
                                             self.pkg.partC_secA["key_points"])
             self._show_mindmap()
             self._set_timer(15)
@@ -49,14 +49,13 @@ class PartCMixin:
                 secA.get("audio_source_type"), secA.get("tts_text"),
                 secA.get("audio_path"), self._next_partC_step)
         elif s == 5:
-            self.signal_update_display.emit("准备转述 (50秒)", self.pkg.partC_secA["key_points"])
+            self.signal_update_display.emit("准备转述", self.pkg.partC_secA["key_points"])
             self._show_mindmap()
             self._set_timer(50)
         elif s == 6:
-            self.signal_update_display.emit("请开始转述 (60秒)", self.pkg.partC_secA["key_points"])
+            self.signal_update_display.emit("请开始转述", self.pkg.partC_secA["key_points"])
             self._show_mindmap()
-            self._start_recording()
-            self._set_timer(60, self._finish_retelling)
+            self._play_beep(lambda: self._begin_partC_record())
         elif s == 7:
             self._hide_mindmap()
             secB = self.pkg.partC_secB
@@ -72,6 +71,16 @@ class PartCMixin:
             self.session.partC_secA_recording = self._save_recording("PartC_Retelling")
             self.signal_finished.emit()
 
+    def _begin_partC_record(self):
+        """Part C 滴声结束后开始转述录音（60 秒）。"""
+        self._start_recording()
+        self._set_timer(60, self._finish_retelling)
+
+    def _begin_secB_q_record(self, idx):
+        """Part C SecB 滴声结束后开始提问录音（8 秒）。"""
+        self._start_recording()
+        self._set_timer(8, lambda: self._finish_secB_q(idx))
+
     def _finish_retelling(self):
         self._stop_recording()
         self.session.partC_secA_recording = self._save_recording("PartC_Retelling")
@@ -85,15 +94,14 @@ class PartCMixin:
             self.signal_finished.emit()
             return
         q = questions[idx]
-        self.signal_update_display.emit(f"准备提问 {idx + 1} (15秒)", q.get("cn_prompt", ""))
+        self.signal_update_display.emit(f"准备提问 {idx + 1}", q.get("cn_prompt", ""))
         self._set_timer(15, lambda: self._record_secB_q(idx))
 
     def _record_secB_q(self, idx):
         self.signal_update_display.emit(
-            f"请提问 {idx + 1} (8秒)",
+            f"请提问 {idx + 1}",
             self.pkg.partC_secB["questions"][idx].get("cn_prompt", ""))
-        self._start_recording()
-        self._set_timer(8, lambda: self._finish_secB_q(idx))
+        self._play_beep(lambda: self._begin_secB_q_record(idx))
 
     def _finish_secB_q(self, idx):
         self._stop_recording()

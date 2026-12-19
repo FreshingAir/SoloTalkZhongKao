@@ -127,7 +127,7 @@ class ProgressMixin:
             self._restore_progress(saved)
         elif dlg.clicked_key == "restart":
             self._clear_progress(delete_recordings=True)
-            self.start_btn.setText(f"开始{mode_text}")
+            self._reset_page_state()
 
     def _restore_progress(self, data):
         """按进度文件把考试状态机恢复到中断处。"""
@@ -144,7 +144,7 @@ class ProgressMixin:
         self.session.partC_secB_recordings = recs.get("partC_secB", [])
 
         self._exam_active = True
-        self.start_btn.setEnabled(False)
+        self._update_start_button_state()
         self._update_nav_buttons()
         if self.mode == "exam":
             self._enter_fullscreen()
@@ -168,6 +168,16 @@ class ProgressMixin:
             self._start_first_selected_part()
             return
         if phase == "partA":
+            # 恢复进度到 Part A 前：等 Part A 的 TTS 就绪再继续，避免中途空等
+            if not self._prefetch_partA_can_start():
+                def _resume_partA():
+                    if not getattr(self, "_exam_active", False):
+                        return
+                    self._current_phase = "partA"
+                    self._step_index = 0
+                    self._exec_partA_step()
+                self._resume_partA_cb = _resume_partA
+                return
             self._current_phase = "partA"
             self._step_index = 0
             self._exec_partA_step()
