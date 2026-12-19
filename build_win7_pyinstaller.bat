@@ -26,10 +26,19 @@ echo ================================================
 echo  [1/3] Installing Win7-compatible deps (Python 3.8)
 echo ================================================
 python -m pip install --upgrade pip
-python -m pip install -r requirements-win7.txt
-if errorlevel 1 goto :fail
+for /f "usebackq tokens=* eol=#" %%L in (`type requirements-win7.txt`) do (
+  echo ^>^>^> pip install %%L
+  python -m pip install %%L
+  if errorlevel 1 goto :fail
+)
 python -m pip install "pyinstaller>=6.11,<7"
 if errorlevel 1 goto :fail
+rem ---- verify PyQt5 etc. really importable before touching them ----
+python -c "import sys, importlib.util as u; print(sys.version); import PyQt5, PyQt5.QtCore, pyttsx3, sounddevice, vosk, numpy, scipy, onnxruntime; print('fastembed:', bool(u.find_spec('fastembed')), 'mpv:', bool(u.find_spec('mpv')))"
+if errorlevel 1 (
+  echo [ERROR] Python deps self-check failed - PyQt5 or another package is missing.
+  goto :fail
+)
 
 rem PyQt5-Qt5 ships an old MSVCP140.dll. Loading it before onnxruntime crashes
 rem with 0xC0000005. Replace it with the newer system VC++ runtime so Qt and

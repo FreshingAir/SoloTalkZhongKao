@@ -39,8 +39,27 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements-win7.txt
+          # 逐行安装：哪一包失败能一眼看到；失败也继续装完，最后汇总报错，
+          # 避免「pip 返回 0 但某包实际没装上」时后续步骤在缺包状态下继续跑。
+          $pkgs = Get-Content 'requirements-win7.txt' |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ -ne '' -and -not $_.StartsWith('#') }
+          $failed = @()
+          foreach ($p in $pkgs) {
+            Write-Host ">>> pip install $p"
+            python -m pip install $p
+            if ($LASTEXITCODE -ne 0) { $failed += $p }
+          }
           python -m pip install "pyinstaller>=6.11,<7"
+          if ($LASTEXITCODE -ne 0) { $failed += 'pyinstaller' }
+          if ($failed.Count -gt 0) {
+            Write-Host "---- pip list ----"
+            python -m pip list
+            throw "pip 安装失败：$($failed -join ', ')"
+          }
+          # 装完立刻自检：缺包在这里就失败，并给出清晰信息（PyQt5 必须可导入）
+          python -c "import sys, importlib.util as u; print(sys.version); import PyQt5, PyQt5.QtCore, pyttsx3, sounddevice, vosk, numpy, scipy, onnxruntime; print('fastembed:', bool(u.find_spec('fastembed')), 'mpv:', bool(u.find_spec('mpv')))"
+          if ($LASTEXITCODE -ne 0) { throw 'Python 依赖自检失败（PyQt5 等未安装成功）' }
 
       # PyQt5-Qt5 5.15.2 自带 2020 年的 MSVCP140.dll（14.26）。先加载它、再 import onnxruntime
       # 会触发 0xC0000005。用 runner 上较新的 VC++ 运行库覆盖，让 Qt 与 onnxruntime 共用一份。
