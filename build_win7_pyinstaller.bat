@@ -47,13 +47,12 @@ if errorlevel 1 (
   goto :fail
 )
 
-rem PyQt5-Qt5 ships an old MSVCP140.dll. Loading it before onnxruntime crashes
-rem with 0xC0000005. Replace it with the newer system VC++ runtime so Qt and
-rem onnxruntime share one runtime. (Win7 target: keep only what exists.)
+rem IMPORTANT (Win7): do NOT overwrite PyQt5 bundled VC runtime (14.26) with the
+rem system/runner one (14.4x/14.5x). Newer msvcp140.dll imports
+rem GetSystemTimePreciseAsFileTime / CopyFile2 / CreateFile2 (Win8+ only) and fails
+rem to load on Win7 with "procedure could not be found" -> QtWidgets import fails.
+rem We keep 14.26 (verified: no Win8+ API imports) and copy it to exe dir/_internal too.
 for /f "delims=" %%P in ('python -c "import PyQt5,os;print(os.path.dirname(PyQt5.__file__))"') do set "PYQT_DIR=%%P"
-if not defined PYQT_DIR goto :msvc_done
-for %%D in (msvcp140.dll msvcp140_1.dll msvcp140_2.dll vcruntime140.dll vcruntime140_1.dll concrt140.dll) do if exist "%SystemRoot%\System32\%%D" if exist "%PYQT_DIR%\Qt5\bin\%%D" copy /y "%SystemRoot%\System32\%%D" "%PYQT_DIR%\Qt5\bin\%%D" >nul
-:msvc_done
 
 rem ---- ensure clean entry file main.py ----
 if exist "main.py" goto :have_main
@@ -123,8 +122,13 @@ if not exist "%DIST%\_internal\PyQt5\Qt5\plugins\platforms\qwindows.dll" (
 echo [OK] Qt runtime copied into _internal
 :qt_done
 
-rem ---- Win7 UCRT / VC runtime next to exe and into _internal ----
-for %%D in (ucrtbase.dll api-ms-win-crt-heap-l1-1-0.dll api-ms-win-crt-runtime-l1-1-0.dll api-ms-win-crt-string-l1-1-0.dll api-ms-win-crt-math-l1-1-0.dll api-ms-win-crt-stdio-l1-1-0.dll api-ms-win-crt-convert-l1-1-0.dll api-ms-win-crt-time-l1-1-0.dll api-ms-win-crt-locale-l1-1-0.dll api-ms-win-crt-filesystem-l1-1-0.dll api-ms-win-crt-environment-l1-1-0.dll api-ms-win-crt-utility-l1-1-0.dll api-ms-win-crt-process-l1-1-0.dll api-ms-win-crt-multibyte-l1-1-0.dll api-ms-win-crt-conio-l1-1-0.dll api-ms-win-crt-private-l1-1-0.dll api-ms-win-core-path-l1-1-0.dll msvcp140.dll msvcp140_1.dll msvcp140_2.dll vcruntime140.dll vcruntime140_1.dll concrt140.dll) do if exist "%SystemRoot%\System32\%%D" (copy /y "%SystemRoot%\System32\%%D" "%DIST%\%%D" >nul & copy /y "%SystemRoot%\System32\%%D" "%DIST%\_internal\%%D" >nul)
+rem ---- VC runtime 14.26 (Win7-compatible) -> exe dir, _internal, Qt5\bin ----
+if not defined PYQT_DIR goto :vc_done
+for %%D in (msvcp140.dll msvcp140_1.dll msvcp140_2.dll vcruntime140.dll vcruntime140_1.dll) do if exist "%PYQT_DIR%\Qt5\bin\%%D" (copy /y "%PYQT_DIR%\Qt5\bin\%%D" "%DIST%\%%D" >nul & copy /y "%PYQT_DIR%\Qt5\bin\%%D" "%DIST%\_internal\%%D" >nul & if exist "%DIST%\_internal\PyQt5\Qt5\bin" copy /y "%PYQT_DIR%\Qt5\bin\%%D" "%DIST%\_internal\PyQt5\Qt5\bin\%%D" >nul)
+if exist "%SystemRoot%\System32\concrt140.dll" (copy /y "%SystemRoot%\System32\concrt140.dll" "%DIST%\concrt140.dll" >nul & copy /y "%SystemRoot%\System32\concrt140.dll" "%DIST%\_internal\concrt140.dll" >nul)
+:vc_done
+rem ---- Win7 UCRT forwarders + ucrtbase -> exe dir and _internal ----
+for %%D in (ucrtbase.dll api-ms-win-crt-heap-l1-1-0.dll api-ms-win-crt-runtime-l1-1-0.dll api-ms-win-crt-string-l1-1-0.dll api-ms-win-crt-math-l1-1-0.dll api-ms-win-crt-stdio-l1-1-0.dll api-ms-win-crt-convert-l1-1-0.dll api-ms-win-crt-time-l1-1-0.dll api-ms-win-crt-locale-l1-1-0.dll api-ms-win-crt-filesystem-l1-1-0.dll api-ms-win-crt-environment-l1-1-0.dll api-ms-win-crt-utility-l1-1-0.dll api-ms-win-crt-process-l1-1-0.dll api-ms-win-crt-multibyte-l1-1-0.dll api-ms-win-crt-conio-l1-1-0.dll api-ms-win-crt-private-l1-1-0.dll) do if exist "%SystemRoot%\System32\%%D" (copy /y "%SystemRoot%\System32\%%D" "%DIST%\%%D" >nul & copy /y "%SystemRoot%\System32\%%D" "%DIST%\_internal\%%D" >nul)
 echo [OK] Win7 runtime DLLs copied
 
 rem ---- locate Inno Setup (6 or 7) ----

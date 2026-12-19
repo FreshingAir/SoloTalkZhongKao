@@ -72,24 +72,12 @@ jobs:
           python -c "import sys, importlib.util as u; print(sys.version); import PyQt5, PyQt5.QtCore, pyttsx3, sounddevice, vosk, numpy, scipy, onnxruntime; print('fastembed:', bool(u.find_spec('fastembed')), 'mpv:', bool(u.find_spec('mpv')))"
           if ($LASTEXITCODE -ne 0) { throw 'Python 依赖自检失败（PyQt5 等未安装成功）' }
 
-      # PyQt5-Qt5 5.15.2 自带 2020 年的 MSVCP140.dll（14.26）。先加载它、再 import onnxruntime
-      # 会触发 0xC0000005。用 runner 上较新的 VC++ 运行库覆盖，让 Qt 与 onnxruntime 共用一份。
-      - name: Patch PyQt5 bundled MSVC runtime
-        shell: pwsh
-        run: |
-          $pyqtDir = (python -c "import PyQt5, os; print(os.path.dirname(PyQt5.__file__))").Trim()
-          $qtBin = Join-Path $pyqtDir 'Qt5\bin'
-          if (-not (Test-Path $qtBin)) { throw "PyQt5 Qt5 bin dir not found: $qtBin" }
-          foreach ($dll in 'msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','vcruntime140.dll','vcruntime140_1.dll','concrt140.dll') {
-            $src = Join-Path $env:SystemRoot "System32\$dll"
-            $dst = Join-Path $qtBin $dll
-            if ((Test-Path $src) -and (Test-Path $dst)) {
-              $old = (Get-Item $dst).VersionInfo.FileVersion
-              Copy-Item $src $dst -Force
-              Write-Host "[OK] $dll : $old -> $((Get-Item $src).VersionInfo.FileVersion)"
-            }
-          }
-          Write-Host "[OK] PyQt5 MSVC runtime patched."
+      # ⚠️ Win7 不能用 runner 上的新版 VC 运行库：
+      #   runner 的 msvcp140.dll 是 14.52（VS2026）—— 它 import 了 Win8+ 才有的
+      #   GetSystemTimePreciseAsFileTime / CopyFile2 / CreateFile2，Win7 加载时报
+      #   「找不到指定的程序」→ 正是 DLL load failed while importing QtWidgets 的根因。
+      #   所以 **保留** PyQt5-Qt5 5.15.2 自带的 14.26 运行库（已核对：全部 5 个 dll 都不引用 Win8+ API，
+      #   导出符号覆盖包内所有引用），不再用 System32 的版本覆盖。
 
       - name: Ensure clean main.py entry
         shell: pwsh
@@ -221,14 +209,40 @@ jobs:
           Write-Host "[OK] Full Qt runtime copied into _internal."
           Write-Host "platforms: $((Get-ChildItem (Join-Path $dst 'PyQt5\Qt5\plugins\platforms') -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ', ')"
 
-      # Win7 兜底：把 UCRT / VC 运行库放到 exe 旁边
-      # （Win7 未装 KB2999226 时 PyInstaller 带出的 api-ms-win-crt-* 找不到，会报「找不到指定的程序」）
-      - name: Bundle Win7 UCRT + VC runtime DLLs next to exe
+      # Win7 版 VC 运行库：必须用 14.26（PyQt5-Qt5 5.15.2 自带、不含 Win8+ API），
+      # 不能用 runner/System32 里的新版（14.4x/14.5x 会 import GetSystemTimePreciseAsFileTime 等 Win8 才有的函数）。
+      # 把 14.26 的一套（msvcp140* / vcruntime140* / concrt140）拷到 exe 旁、_internal、
+      # _internal\PyQt5\Qt5\bin 三处，保证无论先加载哪一个都是 Win7 能跑的版本。
+      - name: Ensure Win7-compatible VC runtime (14.26) + UCRT forwarders
         shell: pwsh
         run: |
           $dst = 'build_pyi_win7\SoloTalkZhongKao-Win7'
+          $internal = Join-Path $dst '_internal'
+          $qtbin = Join-Path $internal 'PyQt5\Qt5\bin'
+          $pyqtDir = (python -c "import PyQt5, os; print(os.path.dirname(PyQt5.__file__))").Trim()
+          $vcSrc = Join-Path $pyqtDir 'Qt5\bin'
+          $vc = @('msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','vcruntime140.dll','vcruntime140_1.dll')
+          foreach ($d in $vc) {
+            $src = Join-Path $vcSrc $d
+            if (-not (Test-Path $src)) { throw "14.26 runtime missing from PyQt5 Qt5\bin: $d" }
+            $ver = (Get-Item $src).VersionInfo.FileVersion
+            if ($ver -notmatch '^14\.2') { throw "Unexpected VC runtime version for $d : $ver (expected 14.2x for Win7)" }
+            foreach ($to in @($dst, $internal, $qtbin)) {
+              if (Test-Path $to) { Copy-Item $src (Join-Path $to $d) -Force }
+            }
+            Write-Host "[OK] $d = $ver"
+          }
+          # concrt140 不随 PyQt5 轮子发；从 System32 拿（14.5x 的 concrt 不带 Win8+ import，Win7 可用）
+          $concrt = Join-Path $env:SystemRoot 'System32\concrt140.dll'
+          if (Test-Path $concrt) {
+            foreach ($to in @($dst, $internal, $qtbin)) {
+              if (Test-Path $to) { Copy-Item $concrt (Join-Path $to 'concrt140.dll') -Force }
+            }
+            Write-Host "[OK] concrt140.dll = $((Get-Item $concrt).VersionInfo.FileVersion)"
+          }
+          # UCRT 转发器（api-ms-win-crt-*）+ ucrtbase：Win7 没装 KB2999226 时靠这些才能启动
           $sys = Join-Path $env:SystemRoot 'System32'
-          $dlls = @(
+          $ucrt = @(
             'ucrtbase.dll',
             'api-ms-win-crt-heap-l1-1-0.dll','api-ms-win-crt-runtime-l1-1-0.dll',
             'api-ms-win-crt-string-l1-1-0.dll','api-ms-win-crt-math-l1-1-0.dll',
@@ -237,20 +251,32 @@ jobs:
             'api-ms-win-crt-filesystem-l1-1-0.dll','api-ms-win-crt-environment-l1-1-0.dll',
             'api-ms-win-crt-utility-l1-1-0.dll','api-ms-win-crt-process-l1-1-0.dll',
             'api-ms-win-crt-multibyte-l1-1-0.dll','api-ms-win-crt-conio-l1-1-0.dll',
-            'api-ms-win-crt-private-l1-1-0.dll',
-            'api-ms-win-core-path-l1-1-0.dll',
-            'msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll',
-            'vcruntime140.dll','vcruntime140_1.dll','concrt140.dll'
+            'api-ms-win-crt-private-l1-1-0.dll'
           )
-          $internal = Join-Path $dst '_internal'
-          foreach ($d in $dlls) {
+          foreach ($d in $ucrt) {
             $src = Join-Path $sys $d
             if (Test-Path $src) {
-              Copy-Item $src (Join-Path $dst $d) -Force
-              if (Test-Path $internal) { Copy-Item $src (Join-Path $internal $d) -Force }
+              foreach ($to in @($dst, $internal)) {
+                if (Test-Path $to) { Copy-Item $src (Join-Path $to $d) -Force }
+              }
             }
           }
-          Write-Host "[OK] Win7 runtime DLLs copied next to exe and into _internal."
+          Write-Host "[OK] UCRT forwarders + ucrtbase copied."
+
+      # 最终校验：包内任何 msvcp140 / vcruntime140 都必须是 14.2x（14.4x+ 在 Win7 上加载失败）
+      - name: Verify VC runtime version is Win7-compatible
+        shell: pwsh
+        run: |
+          $root = 'build_pyi_win7\SoloTalkZhongKao-Win7'
+          $bad = @()
+          Get-ChildItem $root -Recurse -Include 'msvcp140*.dll','vcruntime140*.dll' -File | ForEach-Object {
+            $v = $_.VersionInfo.FileVersion
+            if ($v -notmatch '^14\.2') { $bad += "$($_.FullName) = $v" }
+          }
+          if ($bad.Count -gt 0) {
+            throw ("Win8+-only VC runtime found in package (breaks Win7): " + ($bad -join '; '))
+          }
+          Write-Host "[OK] All VC runtime DLLs in package are 14.2x (Win7-compatible)."
 
       - name: Build installer (Inno Setup, Win7)
         shell: pwsh
