@@ -224,10 +224,10 @@ class MainWindow(QMainWindow):
             replay_shutdown()
         except Exception:
             pass
-        # 时长探测用的独立 mpv 实例
+        # 退出收尾：停掉 mpv 子进程（主进程本身不加载 libmpv）
         try:
-            from ..mpv_backend import shutdown_mpv
-            shutdown_mpv()
+            from ..mpv_process import get_mpv_process
+            get_mpv_process().release()
         except Exception:
             pass
         event.accept()

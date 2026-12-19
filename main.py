@@ -23,24 +23,24 @@ import sys
 # 必须最先导入：注册 DLL 目录、安装诊断日志与异常钩子、切换工作目录
 from solotalk import paths  # noqa: F401  (导入即产生副作用，勿删)
 
-# ⚠️ 关键顺序：onnxruntime 必须在 PyQt5 / libmpv / sounddevice 等 DLL 之前加载
-#   （否则 onnxruntime_pybind11_state 会抛「DLL 初始化例程失败」/访问冲突）。
-#   之前 Qt 等 DLL 先加载时这里静默失败；之后批改阶段再 import onnxruntime 可能崩，
-#   所以放在最前面、失败也记日志。
+# ---- 关键顺序（Windows 7 上遇到过）----
+#   1. 先加载 Qt（PyQt5）：Win7 上 Qt DLL 依赖 VC 运行库/UCRT，晚于 onnxruntime 加载时
+#      Python 的 DLL 搜索路径可能对不上，报「DLL load failed while importing QtWidgets:
+#      找不到指定的程序」；
+#   2. onnxruntime 只做「尽力预加载」：旧版 Python 3.8 的 onnxruntime 1.19.2 在 Win7 缺
+#      GetEnabledXStateFeatures 等新 API 会直接加载失败，所以失败不致命——语义批改会回退
+#      Jaccard（solotalk/semantic.py 延迟 import，届时再试）。
+#   3. mpv 播放已隔离在子进程（mpv_process.py），主进程不再 import mpv / libmpv。
+from PyQt5.QtWidgets import QApplication  # noqa: E402
+from PyQt5.QtGui import QIcon  # noqa: E402
+from PyQt5.QtCore import QTimer  # noqa: E402
+
 try:
     import onnxruntime as _ort_boot  # noqa: F401
     _ORT_VERSION = _ort_boot.__version__
 except Exception as _e:  # pragma: no cover
     _ORT_VERSION = "—"
-    print(f"[ORT] onnxruntime 预加载失败（语义批改将回退）：{_e}")
-
-# ---- mpv 播放后端：必须在任何界面/音频模块之前定位 libmpv-2.dll 并 import mpv ----
-from solotalk import mpv_backend  # noqa: E402
-_MPV_OK = mpv_backend.init_mpv_backend()
-
-from PyQt5.QtWidgets import QApplication  # noqa: E402
-from PyQt5.QtGui import QIcon  # noqa: E402
-from PyQt5.QtCore import QTimer  # noqa: E402
+    print(f"[ORT] onnxruntime 预加载失败（不影响启动；语义批改将回退）：{_e}")
 
 from solotalk.config import APP_VERSION, MODEL_PATH, SCORE_SCHEMES  # noqa: E402
 from solotalk.paths import resolve_resource_file  # noqa: E402
@@ -61,7 +61,12 @@ def print_startup_banner():
     print(f"SoloTalk 中考版 v{APP_VERSION}")
     print(f"Vosk: {MODEL_PATH} {'√' if os.path.isdir(MODEL_PATH) else '✗ 未找到'}")
     print(f"TTS : edge-tts {'√ 可用' if EDGE_TTS_AVAILABLE else '✗ 未安装，将用系统 SAPI5'}")
-    print(f"mpv : {'√ 可用' if mpv_backend.MPV_AVAILABLE else '✗ 不可用（可在「更多 → 模型检查」下载）'}")
+    try:
+        from solotalk.models_mgr import find_mpv_dll
+        _mpv_ok = bool(find_mpv_dll()[0])
+    except Exception:
+        _mpv_ok = False
+    print(f"mpv : {'√ 可用（独立播放进程）' if _mpv_ok else '✗ 未找到 libmpv-2.dll（可在「更多 → 模型检查」下载）'}")
     print(f"分制: {', '.join(k + '=' + v['name'] for k, v in SCORE_SCHEMES.items())}")
     print("=" * 60)
 
@@ -74,19 +79,26 @@ def package_from_argv(argv):
     return None
 
 
+def _mpv_available():
+    """主进程里判断 mpv 组件是否就位：只看文件在不在，不加载 libmpv。
+
+    libmpv 只在独立播放子进程里加载（Win7 上主进程加载它 / 别的 DLL 顺序不对会
+    报「找不到指定的程序」），所以这里不能调 init_mpv_backend()。
+    """
+    from solotalk.models_mgr import find_mpv_dll
+    try:
+        return bool(find_mpv_dll()[0])
+    except Exception:
+        return False
+
+
 def _mpv_fatal_dialog():
-    """mpv 组件缺失/加载失败时弹「无法启动」并返回退出码。"""
+    """mpv 组件缺失时弹「无法启动」并返回退出码。"""
     from solotalk.ui.theme import (FluentMessageDialog, ICON_WARN)
-    err = mpv_backend.MPV_LOAD_ERROR or {}
-    title = err.get("title", "播放组件不可用")
-    hint = err.get("hint", "")
-    advice = err.get("advice", "")
-    info = "\n".join(x for x in (hint, advice) if x) or \
-        "可到「更多 → 模型检查」重新下载 mpv 组件。"
     FluentMessageDialog(
         None, "无法启动",
-        f"播放组件不可用：{title}",
-        informative=info,
+        "播放组件不可用：未找到 libmpv-2.dll",
+        informative="可到「更多 → 模型检查」重新下载 mpv 组件。",
         icon=ICON_WARN,
         buttons=(("退出", "primary", "quit"),)).exec_()
     return 1
@@ -113,24 +125,15 @@ def main():
     app.setFont(theme.ui_font(12))
     app.setStyleSheet(STYLE_SHEET)
 
-    # 首次启动：缺组件就先下载（必须在 MainWindow 之前 —— 缺 mpv 时练习页创建会失败）
+    # 首次启动：缺组件就先下载（必须在 MainWindow 之前）。
+    # 注意：mpv 只看 libmpv-2.dll 是否就位（子进程里加载），主进程绝不 import libmpv。
     from solotalk.models_mgr import ensure_components_at_startup, refresh_runtime_paths
     _ready, _deferred = ensure_components_at_startup()
     refresh_runtime_paths()
-    # 组件装好后重新定位 libmpv（刚下载的 dll 此时才可加载）
-    if not mpv_backend.MPV_AVAILABLE:
-        mpv_backend.init_mpv_backend()
-    if not _ready or not mpv_backend.MPV_AVAILABLE:
-        if not mpv_backend.MPV_AVAILABLE:
-            return _mpv_fatal_dialog()
-        from solotalk.ui.theme import FluentMessageDialog, ICON_WARN
-        FluentMessageDialog(
-            None, "无法启动",
-            "必需的组件（mpv 播放组件 / Vosk 语音模型）仍未安装，程序无法启动。",
-            informative="可重新运行程序重试下载，或手动下载后放到「更多 → 模型检查」里显示的目录。",
-            icon=ICON_WARN,
-            buttons=(("退出", "primary", "quit"),)).exec_()
-        return 1
+    if not _ready:
+        return _mpv_fatal_dialog()
+    if not _mpv_available():
+        return _mpv_fatal_dialog()
 
     window = MainWindow()  # noqa: F841  (持有引用，防止被回收)
     startup_pkg = package_from_argv(sys.argv)

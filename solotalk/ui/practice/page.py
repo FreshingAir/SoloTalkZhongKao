@@ -15,7 +15,6 @@ from PyQt5.QtGui import *
 
 from ...config import DEFAULT_SCHEME, get_scheme
 from ...models import PracticeSession
-from ...mpv_backend import MpvPlayer, MPV_AVAILABLE, MPV_LOAD_ERROR, init_mpv_backend
 from ...win_key_blocker import WindowsKeyBlocker
 from ..theme import (ACCENT, ACCENT_DEEP, ACCENT_SOFT, BG_BOT, BG_TOP, BD, CARD,
                      FluentMessageDialog, ICON_MIC, MUTED, SUB, TEXT, ask,

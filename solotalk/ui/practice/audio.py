@@ -222,9 +222,16 @@ class AudioMixin:
         if hit and hit[0] == key:
             return hit[1]
         ms = 800
+        # 提示音时长用子进程探测（主进程不加载 libmpv，Win7 上才不会再报 DLL 找不到）
         try:
-            from ...mpv_backend import mpv_get_duration
-            dur = float(mpv_get_duration(path) or 0)
+            player = getattr(self, "player", None)
+            dur = None
+            if player is not None and hasattr(player, "probe_duration"):
+                dur = player.probe_duration(path)
+            if not dur:
+                from ...mpv_process import get_mpv_process
+                dur = get_mpv_process().probe_duration(path)
+            dur = float(dur or 0)
             if dur > 0:
                 ms = int(round(dur * 1000))
         except Exception:

@@ -12,6 +12,10 @@
      抑制 python-mpv 的 __del__，让实例随进程消失。
   5. 所有对 libmpv 句柄的调用串行（可重入锁）：并发 12 次 stop/loadfile 会段错误。
 
+⚠️ 主进程不加载本模块（Win7 上主进程里 libmpv 的存在会干扰 Qt 的 DLL 依赖解析，
+    报「DLL load failed while importing QtWidgets: 找不到指定的程序」）；所有播放
+    都在独立子进程 solotalk/mpv_process.py 里进行，本模块只被子进程 import。
+
 对外接口：
     MPV_AVAILABLE / MPV_LOAD_ERROR
     init_mpv_backend()          定位 dll 并导入 python-mpv

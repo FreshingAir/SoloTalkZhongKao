@@ -13,7 +13,6 @@ from PyQt5.QtWidgets import QFrame, QHBoxLayout, QPushButton, QSlider, QLabel
 from PyQt5.QtCore import Qt, QTimer, QUrl, QSize
 from PyQt5.QtGui import QDesktopServices, QIcon
 
-from .. import mpv_backend
 from .theme import bind_font, svg_pixmap
 
 _ICON_AUDIO = ["M11 5L6 9H2v6h4l5 4V5z", "M15.54 8.46a5 5 0 0 1 0 7.07"]
@@ -31,9 +30,9 @@ def _fmt_mmss(sec):
 
 
 class _ReplayPlayer:
-    """历史详情用的独立 mpv 实例（无窗口，只放声音）。
+    """历史详情用的回放播放器（无窗口，只放声音）。
 
-    带一个读属性的短超时，避免 mpv 未就绪时属性访问阻塞界面。
+    Win7 兼容：走 mpv 子进程代理（solotalk/mpv_process.py），主进程不加载 libmpv。
     """
 
     def __init__(self):
@@ -44,17 +43,11 @@ class _ReplayPlayer:
     def _ensure(self):
         if self._p is not None:
             return self._p
-        if not mpv_backend.MPV_AVAILABLE:
-            return None
         try:
-            self._p = mpv_backend.mpv.MPV(
-                vo="null", ao="auto", idle=True, config=False,
-                input_default_bindings=False, input_vo_keyboard=False,
-                osc=False, osd_level=0, terminal="no", really_quiet="yes",
-                keep_open="always",
-            )
+            from ..mpv_process import get_mpv_process
+            self._p = get_mpv_process()
         except Exception as e:
-            print(f"[REPLAY] mpv 回放实例创建失败: {e}")
+            print(f"[REPLAY] mpv 子进程不可用: {e}")
             self._p = None
         return self._p
 
@@ -65,9 +58,8 @@ class _ReplayPlayer:
         try:
             self._path = path
             self._ended = False
-            p.command_async("loadfile", path, "replace")
-            p.command_async("set", "pause", "no")
-            p.command_async("set", "volume", 100)
+            p.set_volume(100)
+            p.play(path)
             return True
         except Exception as e:
             print(f"[REPLAY] loadfile 失败: {e}")
@@ -84,51 +76,62 @@ class _ReplayPlayer:
             return default
 
     def pos(self):
+        if self._p is None:
+            return 0.0
         try:
-            return float(self._prop("time_pos", 0.0) or 0.0)
-        except (TypeError, ValueError):
+            return float(self._p.get_pos() or 0.0)
+        except Exception:
             return 0.0
 
     def duration(self):
+        if self._p is None:
+            return 0.0
         try:
-            return float(self._prop("duration", 0.0) or 0.0)
-        except (TypeError, ValueError):
+            return float(self._p.get_duration() or 0.0)
+        except Exception:
             return 0.0
 
     def busy(self):
-        return bool(self._prop("core-idle", True) is False)
+        if self._p is None:
+            return False
+        try:
+            return bool(self._p.is_playing())
+        except Exception:
+            return False
 
     def pause(self, on):
         if self._p is not None:
             try:
-                self._p.pause = bool(on)
+                self._p.pause(bool(on))
             except Exception:
                 pass
 
     def paused(self):
+        if self._p is None:
+            return False
         try:
-            return bool(self._p.pause) if self._p is not None else False
+            return bool(self._p.is_paused())
         except Exception:
             return False
 
     def seek(self, seconds):
         if self._p is not None:
             try:
-                self._p.command_async("seek", float(seconds), "absolute")
+                self._p.seek(float(seconds))
             except Exception:
                 pass
 
     def stop(self):
         if self._p is not None:
             try:
-                self._p.command_async("stop")
+                self._p.stop()
             except Exception:
                 pass
         self._path = None
         self._ended = False
 
     def drop(self):
-        """让实例随进程消失（不 terminate，避免退出阶段原生崩溃）。"""
+        """退出收尾：停播并断引用（子进程在程序退出时统一收尾）。"""
         self.stop()
         self._p = None
 
@@ -138,7 +141,7 @@ _REPLAY_PLAYER = None
 
 def _replay_player():
     global _REPLAY_PLAYER
-    if _REPLAY_PLAYER is None and mpv_backend.MPV_AVAILABLE:
+    if _REPLAY_PLAYER is None:
         _REPLAY_PLAYER = _ReplayPlayer()
     return _REPLAY_PLAYER
 

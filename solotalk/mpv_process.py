@@ -22,6 +22,42 @@ import subprocess
 
 # ---------- 子进程侧（libmpv 只在这里加载） ----------
 
+def _probe_file(path):
+    """无窗口探测音视频时长（秒）；独立实例，用完即释放。"""
+    try:
+        from . import mpv_backend
+        if not mpv_backend.MPV_AVAILABLE:
+            return None
+        p = mpv_backend.mpv.MPV(
+            vo="null", ao="null", audio="no", video="no", idle=True,
+            config=False, input_default_bindings=False, input_vo_keyboard=False,
+            osc=False, osd_level=0, terminal="no", really_quiet="yes",
+            keep_open="always",
+        )
+        try:
+            p.command("loadfile", path, "replace")
+            for _ in range(40):
+                try:
+                    d = p.duration
+                except Exception:
+                    d = None
+                if d and d > 0:
+                    return float(d)
+                time.sleep(0.1)
+        finally:
+            try:
+                p.command("stop")
+            except Exception:
+                pass
+            try:
+                p.terminate()
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return None
+
+
 def _worker_main():
     """子进程入口：stdin 读命令，stdout 回事件。"""
     # 子进程里协议通道用原始 fd：sys.stdout 一旦被 paths 的 console tee 包走就
@@ -99,6 +135,26 @@ def _worker_main():
                     player.seek(float(cmd.get("pos", 0)))
                 except Exception:
                     pass
+            elif t == "pause":
+                try:
+                    player.pause(bool(cmd.get("value", False)))
+                except Exception:
+                    pass
+            elif t == "probe":
+                try:
+                    dur = _probe_file(cmd.get("path", ""))
+                except Exception:
+                    dur = None
+                emit({"type": "probed", "value": dur, "id": cid})
+            elif t == "get_state":
+                try:
+                    pos = player.get_pos()
+                    dur = player.get_duration()
+                    paused = player.is_paused()
+                except Exception:
+                    pos, dur, paused = None, None, False
+                emit({"type": "state", "pos": pos, "duration": dur,
+                      "paused": bool(paused), "id": cid})
             elif t == "get_pos":
                 try:
                     pos = player.get_pos()
@@ -213,7 +269,7 @@ class MpvProcess:
                             cb()
                         except Exception:
                             pass
-                elif t in ("play_result", "pos", "duration", "error", "bye"):
+                elif t in ("play_result", "pos", "duration", "state", "probed", "error", "bye"):
                     with self._lock:
                         box = self._pending.pop(ev.get("id"), None)
                     if box is not None:
@@ -288,6 +344,27 @@ class MpvProcess:
 
     def get_duration(self):
         ev = self._send_wait({"cmd": "get_duration"}, timeout=2.0)
+        return ev.get("value") if ev else None
+
+    def pause(self, on=True):
+        return self._send({"cmd": "pause", "value": bool(on)})
+
+    def is_paused(self):
+        ev = self._send_wait({"cmd": "get_state"}, timeout=2.0)
+        return bool(ev and ev.get("paused"))
+
+    def is_playing(self):
+        """是否正在播放（已加载媒体且未暂停）。"""
+        ev = self._send_wait({"cmd": "get_state"}, timeout=2.0)
+        if not ev:
+            return False
+        dur = ev.get("duration") or 0
+        pos = ev.get("pos") or 0
+        return bool(not ev.get("paused") and (dur > 0 or pos > 0))
+
+    def probe_duration(self, path):
+        """在子进程里无窗口探测一个媒体文件时长（秒）；失败返回 None。"""
+        ev = self._send_wait({"cmd": "probe", "path": path}, timeout=6.0)
         return ev.get("value") if ev else None
 
     def release(self):

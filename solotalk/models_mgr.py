@@ -445,12 +445,8 @@ def refresh_runtime_paths():
         release_bge_model()
     except Exception:
         pass
-    # 组件刚装好 / 换了路径：重新定位 libmpv 并刷新 mpv 后端
-    try:
-        from . import mpv_backend
-        mpv_backend.init_mpv_backend()
-    except Exception as e:
-        print(f"[MODEL] mpv 后端刷新失败：{e}")
+    # 组件刚装好 / 换了路径：只刷新 dll 所在目录的查找结果。
+    # 注意：主进程不加载 libmpv（播放/探测都在 mpv 子进程里做），这里绝不 import mpv。
     print(f"[MODEL] 运行时路径刷新：model_root={get_model_root()} mpv={_MPV_DLL_DIR}")
 
 

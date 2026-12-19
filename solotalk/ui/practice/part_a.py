@@ -12,7 +12,6 @@
 
 import os
 
-from ...mpv_backend import mpv_get_duration
 
 
 class PartAMixin:
@@ -22,9 +21,13 @@ class PartAMixin:
         self._partA_video_duration = 0
         path = getattr(self.pkg, "partA_audio_path", None)
         if path and os.path.exists(path):
-            # 探测视频时长（阻塞上限 4 秒，主线程直接读，避免异步竞态）
+            # 探测视频时长：走 mpv 子进程代理（主进程不加载 libmpv），探测不到就退回固定 60 秒
             try:
-                self._partA_video_duration = int(round(mpv_get_duration(path) or 0))
+                player = getattr(self, "player", None)
+                dur = None
+                if player is not None and hasattr(player, "probe_duration"):
+                    dur = player.probe_duration(path)
+                self._partA_video_duration = int(round(float(dur or 0)))
             except Exception:
                 self._partA_video_duration = 0
         self._exec_partA_step()

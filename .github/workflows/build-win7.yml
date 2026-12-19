@@ -55,7 +55,9 @@ jobs:
               }
             }
           }
-          python -m pip install "pyinstaller>=6.11,<7"
+          # PyInstaller 6.22 的 bootloader 用了 Win10+ 才有的 API（api-ms-win-core-path-l1-1-0.dll 等），
+          # 打出的 exe 在 Win7 上会报「找不到指定的程序」，钉 6.14.x（最后验证可在 Win7 跑的 6.x）
+          python -m pip install "pyinstaller>=6.14.0,<6.15"
           if ($LASTEXITCODE -ne 0) { $failed += 'pyinstaller' }
           $fatal = @($failed | Where-Object { $_ -notmatch '^(fastembed|tokenizers|onnxruntime)' })
           if ($fatal.Count -gt 0) {
@@ -130,18 +132,40 @@ jobs:
             '--collect-all', 'pyttsx3',
             '--collect-all', 'mpv',
             '--collect-all', 'vosk',
-            '--collect-all', 'fastembed',
-            '--hidden-import', 'onnxruntime',
             '--exclude-module', 'onnxruntime.quantization',
             '--exclude-module', 'onnxruntime.transformers',
             '--exclude-module', 'onnxruntime.tools',
             '--exclude-module', 'onnxruntime.datasets'
           )
+          $hasOrt = python -c "import importlib.util as u; print(1 if u.find_spec('onnxruntime') else 0)" 2>$null
+          if ("$hasOrt".Trim() -eq '1') { $pyiArgs += @('--hidden-import', 'onnxruntime') }
+          $hasFastembed = python -c "import importlib.util as u; print(1 if u.find_spec('fastembed') else 0)" 2>$null
+          if ("$hasFastembed".Trim() -eq '1') {
+            $pyiArgs += @('--collect-all', 'fastembed')
+          } else {
+            Write-Host "[WARN] fastembed not installed: skip --collect-all (semantic scoring falls back to Jaccard)"
+          }
           if (Test-Path 'bge-small-en-v1.5') {
             $pyiArgs += @('--add-data', "$env:GITHUB_WORKSPACE\bge-small-en-v1.5;bge-small-en-v1.5")
           }
           if (Test-Path 'material') {
             $pyiArgs += @('--add-data', "$env:GITHUB_WORKSPACE\material;material")
+          }
+          # Win7：把 PyQt5 的完整 Qt 运行文件（Qt5/bin + plugins，尤其 platforms\qwindows.dll）
+          # 直接作为 binary 带进 _internal/PyQt5/Qt5/...，避免 PyInstaller 漏收导致
+          # 「DLL load failed while importing QtWidgets: 找不到指定的程序」
+          $pyqtDir = (python -c "import PyQt5, os; print(os.path.dirname(PyQt5.__file__))").Trim()
+          $qtRoot = Join-Path $pyqtDir 'Qt5'
+          if (-not (Test-Path $qtRoot)) { throw "PyQt5 Qt5 dir not found: $qtRoot" }
+          Get-ChildItem (Join-Path $qtRoot 'bin') -File | ForEach-Object {
+            $pyiArgs += @('--add-binary', "$($_.FullName);PyQt5/Qt5/bin")
+          }
+          $qtPlugins = (Join-Path $qtRoot 'plugins') + [System.IO.Path]::DirectorySeparatorChar
+          $sep = [System.IO.Path]::DirectorySeparatorChar
+          Get-ChildItem (Join-Path $qtRoot 'plugins') -Recurse -File | ForEach-Object {
+            $parent = [System.IO.Path]::GetDirectoryName($_.FullName)
+            $sub = $parent.Substring($qtPlugins.Length).Replace($sep, '/')
+            $pyiArgs += @('--add-binary', "$($_.FullName);PyQt5/Qt5/plugins/$sub")
           }
           $pyiArgs += 'main.py'
           pyinstaller @pyiArgs
@@ -149,6 +173,84 @@ jobs:
             throw 'PyInstaller did not produce build_pyi_win7\SoloTalkZhongKao-Win7\SoloTalkZhongKao-Win7.exe'
           }
           Write-Host "[OK] Exe built."
+
+      # 打包产物核验：_internal 下面必须有 Qt 的平台插件与核心 DLL
+      - name: Verify Qt runtime in _internal (Win7)
+        shell: pwsh
+        run: |
+          $internal = 'build_pyi_win7\SoloTalkZhongKao-Win7\_internal'
+          $need = @(
+            'PyQt5\QtCore.pyd','PyQt5\QtGui.pyd','PyQt5\QtWidgets.pyd',
+            'PyQt5\Qt5\bin\Qt5Core.dll','PyQt5\Qt5\bin\Qt5Gui.dll','PyQt5\Qt5\bin\Qt5Widgets.dll',
+            'PyQt5\Qt5\plugins\platforms\qwindows.dll'
+          )
+          $missing = @()
+          foreach ($n in $need) {
+            if (-not (Test-Path (Join-Path $internal $n))) { $missing += $n }
+          }
+          if ($missing.Count -gt 0) {
+            throw "Qt runtime files missing in _internal: $($missing -join ', ')"
+          }
+          Write-Host "[OK] Qt runtime files present in _internal."
+
+      # Win7：把 PyQt5 的 Qt 运行文件完整拷进 _internal（PyInstaller 只收集被引用的 DLL，
+      # 缺 platforms/qwindows.dll 或某个 Qt5*.dll 时，导入 QtWidgets 就报
+      # 「DLL load failed while importing QtWidgets: 找不到指定的程序」）
+      - name: Copy full Qt runtime into _internal (Win7 essentials)
+        shell: pwsh
+        run: |
+          $dst = 'build_pyi_win7\SoloTalkZhongKao-Win7\_internal'
+          $pyqtDir = (python -c "import PyQt5, os; print(os.path.dirname(PyQt5.__file__))").Trim()
+          $qt = Join-Path $pyqtDir 'Qt5'
+          $qtdst = Join-Path $dst 'PyQt5\Qt5'
+          if (-not (Test-Path $qt)) { throw "Qt5 dir not found: $qt" }
+          New-Item -ItemType Directory -Force -Path (Join-Path $qtdst 'bin') | Out-Null
+          Copy-Item (Join-Path $qt 'bin\*') (Join-Path $qtdst 'bin') -Recurse -Force
+          New-Item -ItemType Directory -Force -Path (Join-Path $qtdst 'plugins') | Out-Null
+          Copy-Item (Join-Path $qt 'plugins\*') (Join-Path $qtdst 'plugins') -Recurse -Force
+          # 必须存在的关键文件
+          $need = @(
+            'PyQt5\QtCore.pyd','PyQt5\QtGui.pyd','PyQt5\QtWidgets.pyd',
+            'PyQt5\Qt5\bin\Qt5Core.dll','PyQt5\Qt5\bin\Qt5Gui.dll','PyQt5\Qt5\bin\Qt5Widgets.dll',
+            'PyQt5\Qt5\plugins\platforms\qwindows.dll'
+          )
+          foreach ($n in $need) {
+            $full = Join-Path $dst $n
+            if (-not (Test-Path $full)) { throw "Qt file missing after copy: $n" }
+          }
+          Write-Host "[OK] Full Qt runtime copied into _internal."
+          Write-Host "platforms: $((Get-ChildItem (Join-Path $dst 'PyQt5\Qt5\plugins\platforms') -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ', ')"
+
+      # Win7 兜底：把 UCRT / VC 运行库放到 exe 旁边
+      # （Win7 未装 KB2999226 时 PyInstaller 带出的 api-ms-win-crt-* 找不到，会报「找不到指定的程序」）
+      - name: Bundle Win7 UCRT + VC runtime DLLs next to exe
+        shell: pwsh
+        run: |
+          $dst = 'build_pyi_win7\SoloTalkZhongKao-Win7'
+          $sys = Join-Path $env:SystemRoot 'System32'
+          $dlls = @(
+            'ucrtbase.dll',
+            'api-ms-win-crt-heap-l1-1-0.dll','api-ms-win-crt-runtime-l1-1-0.dll',
+            'api-ms-win-crt-string-l1-1-0.dll','api-ms-win-crt-math-l1-1-0.dll',
+            'api-ms-win-crt-stdio-l1-1-0.dll','api-ms-win-crt-convert-l1-1-0.dll',
+            'api-ms-win-crt-time-l1-1-0.dll','api-ms-win-crt-locale-l1-1-0.dll',
+            'api-ms-win-crt-filesystem-l1-1-0.dll','api-ms-win-crt-environment-l1-1-0.dll',
+            'api-ms-win-crt-utility-l1-1-0.dll','api-ms-win-crt-process-l1-1-0.dll',
+            'api-ms-win-crt-multibyte-l1-1-0.dll','api-ms-win-crt-conio-l1-1-0.dll',
+            'api-ms-win-crt-private-l1-1-0.dll',
+            'api-ms-win-core-path-l1-1-0.dll',
+            'msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll',
+            'vcruntime140.dll','vcruntime140_1.dll','concrt140.dll'
+          )
+          $internal = Join-Path $dst '_internal'
+          foreach ($d in $dlls) {
+            $src = Join-Path $sys $d
+            if (Test-Path $src) {
+              Copy-Item $src (Join-Path $dst $d) -Force
+              if (Test-Path $internal) { Copy-Item $src (Join-Path $internal $d) -Force }
+            }
+          }
+          Write-Host "[OK] Win7 runtime DLLs copied next to exe and into _internal."
 
       - name: Build installer (Inno Setup, Win7)
         shell: pwsh

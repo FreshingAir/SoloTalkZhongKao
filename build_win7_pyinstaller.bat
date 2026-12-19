@@ -38,7 +38,7 @@ for /f "usebackq tokens=* eol=#" %%L in (`type requirements-win7.txt`) do (
     )
   )
 )
-python -m pip install "pyinstaller>=6.11,<7"
+python -m pip install "pyinstaller>=6.14.0,<6.15"
 if errorlevel 1 goto :fail
 rem ---- verify PyQt5 etc. really importable before touching them ----
 python -c "import sys, importlib.util as u; print(sys.version); import PyQt5, PyQt5.QtCore, pyttsx3, sounddevice, vosk, numpy, scipy, onnxruntime; print('fastembed:', bool(u.find_spec('fastembed')), 'mpv:', bool(u.find_spec('mpv')))"
@@ -77,6 +77,10 @@ if not defined PA_DLL (
 echo [OK] PortAudio: %PA_DLL%
 
 set "PA_ADD=;sounddevice\_sounddevice_data\portaudio-binaries"
+rem optional deps: only collect when installed (missing fastembed falls back to Jaccard)
+set "PYI_OPT="
+python -c "import importlib.util as u, sys; sys.exit(0 if u.find_spec('fastembed') else 1)" && set "PYI_OPT=%PYI_OPT% --collect-all fastembed"
+python -c "import importlib.util as u, sys; sys.exit(0 if u.find_spec('onnxruntime') else 1)" && set "PYI_OPT=%PYI_OPT% --hidden-import onnxruntime"
 set "PYI_DATA="
 if defined HAVE_MODEL set "PYI_DATA=--add-data %CD%\vosk-model-small-en-us-0.15;vosk-model-small-en-us-0.15"
 set HAVE_BGE=
@@ -89,13 +93,11 @@ pyinstaller --noconfirm --onedir --windowed ^
   --name SoloTalkZhongKao-Win7 ^
   --icon "%CD%\icon.ico" ^
   --distpath build_pyi_win7 --workpath build_pyi_win7_work --specpath build_pyi_win7_spec ^
-  %PYI_DATA% ^
+  %PYI_DATA% %PYI_OPT% ^
   --add-binary "%PA_DLL%%PA_ADD%" ^
   --collect-all pyttsx3 ^
   --collect-all mpv ^
   --collect-all vosk ^
-  --collect-all fastembed ^
-  --hidden-import onnxruntime ^
   --exclude-module onnxruntime.quantization ^
   --exclude-module onnxruntime.transformers ^
   --exclude-module onnxruntime.tools ^
@@ -108,6 +110,22 @@ if not exist "%DIST%" (
   echo [ERROR] PyInstaller did not produce %DIST%
   goto :fail
 )
+
+rem ---- copy full Qt runtime into _internal (Win7: platforms/qwindows.dll etc.) ----
+if not defined PYQT_DIR goto :qt_done
+if not exist "%PYQT_DIR%\Qt5" goto :qt_done
+xcopy "%PYQT_DIR%\Qt5\bin" "%DIST%\_internal\PyQt5\Qt5\bin" /e /i /y /q >nul
+xcopy "%PYQT_DIR%\Qt5\plugins" "%DIST%\_internal\PyQt5\Qt5\plugins" /e /i /y /q >nul
+if not exist "%DIST%\_internal\PyQt5\Qt5\plugins\platforms\qwindows.dll" (
+  echo [ERROR] qwindows.dll missing in _internal after Qt copy
+  goto :fail
+)
+echo [OK] Qt runtime copied into _internal
+:qt_done
+
+rem ---- Win7 UCRT / VC runtime next to exe and into _internal ----
+for %%D in (ucrtbase.dll api-ms-win-crt-heap-l1-1-0.dll api-ms-win-crt-runtime-l1-1-0.dll api-ms-win-crt-string-l1-1-0.dll api-ms-win-crt-math-l1-1-0.dll api-ms-win-crt-stdio-l1-1-0.dll api-ms-win-crt-convert-l1-1-0.dll api-ms-win-crt-time-l1-1-0.dll api-ms-win-crt-locale-l1-1-0.dll api-ms-win-crt-filesystem-l1-1-0.dll api-ms-win-crt-environment-l1-1-0.dll api-ms-win-crt-utility-l1-1-0.dll api-ms-win-crt-process-l1-1-0.dll api-ms-win-crt-multibyte-l1-1-0.dll api-ms-win-crt-conio-l1-1-0.dll api-ms-win-crt-private-l1-1-0.dll api-ms-win-core-path-l1-1-0.dll msvcp140.dll msvcp140_1.dll msvcp140_2.dll vcruntime140.dll vcruntime140_1.dll concrt140.dll) do if exist "%SystemRoot%\System32\%%D" (copy /y "%SystemRoot%\System32\%%D" "%DIST%\%%D" >nul & copy /y "%SystemRoot%\System32\%%D" "%DIST%\_internal\%%D" >nul)
+echo [OK] Win7 runtime DLLs copied
 
 rem ---- locate Inno Setup (6 or 7) ----
 set "ISCC="
