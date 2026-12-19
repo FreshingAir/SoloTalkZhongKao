@@ -13,7 +13,7 @@ import time
 from PyQt5.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
                              QProgressBar, QStackedWidget, QVBoxLayout, QWidget,
                              QApplication)
-from PyQt5.QtCore import Qt, QThread, QTimer, pyqtSignal, QUrl, QEvent
+from PyQt5.QtCore import Qt, QObject, QThread, QTimer, pyqtSignal, QUrl, QEvent
 from PyQt5.QtGui import QIcon, QDesktopServices
 
 from ..config import APP_VERSION  # noqa: F401  (保证包初始化顺序)
@@ -112,7 +112,7 @@ class ModelStatusChip(QFrame):
         self._place()
 
 
-class BackgroundComponentTask:
+class BackgroundComponentTask(QObject):
     """进软件后后台补下的组件（目前只有 BGE）：静默下载 + 右下角一条小提示。
 
     不弹模态框：用户已经进到软件里了，做题/编辑都不该被打断；只在右下角给个
@@ -121,6 +121,7 @@ class BackgroundComponentTask:
 
     def __init__(self, keys, window, chip=None):
         from ..models_mgr import COMPONENT_META
+        super().__init__(window)
         self.keys = list(keys)
         self.win = window
         self.chip = chip

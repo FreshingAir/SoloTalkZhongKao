@@ -14,8 +14,11 @@ python-mpv==1.0.6
 numpy==1.24.4
 scipy==1.10.1
 edge-tts==7.3.1
-# 开放题语义批改（可选）：fastembed 0.4.x 是最后支持 Py3.8 的版本；缺它自动回退 Jaccard
-# tokenizers 必须钉 0.20.x：0.21.0 起只发 abi3-py39 轮子（无 cp38），pip 解析会去源码编译 Rust 而失败
-tokenizers==0.20.3
-fastembed==0.4.2
-onnxruntime==1.19.2
+# 开放题语义批改（可选，缺了自动回退 Jaccard）：
+# Win7 只能用 onnxruntime 1.14.1：1.15+ 导入了 Win8+ API（api-ms-win-core-path /
+# GetSystemTimePreciseAsFileTime / CreateFile2），Win7 加载会报「找不到指定的程序」；
+# tokenizers 0.20.x 导入了 Win8+ 的 WaitOnAddress，0.19.1 是最后一个 Win7 可加载的 cp38 版本；
+# 不装 fastembed：0.4.x 要求 onnxruntime>=1.17，且依赖的 py-rust-stemmers（所有版本都导入
+# WaitOnAddress）在 Win7 上加载不了。语义批改改由 solotalk/semantic.py 用 onnxruntime + tokenizers 直接实现。
+tokenizers==0.19.1
+onnxruntime==1.14.1

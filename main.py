@@ -27,9 +27,9 @@ from solotalk import paths  # noqa: F401  (导入即产生副作用，勿删)
 #   1. 先加载 Qt（PyQt5）：Win7 上 Qt DLL 依赖 VC 运行库/UCRT，晚于 onnxruntime 加载时
 #      Python 的 DLL 搜索路径可能对不上，报「DLL load failed while importing QtWidgets:
 #      找不到指定的程序」；
-#   2. onnxruntime 只做「尽力预加载」：旧版 Python 3.8 的 onnxruntime 1.19.2 在 Win7 缺
-#      GetEnabledXStateFeatures 等新 API 会直接加载失败，所以失败不致命——语义批改会回退
-#      Jaccard（solotalk/semantic.py 延迟 import，届时再试）。
+#   2. onnxruntime 只做「尽力预加载」：Win7 构建已钉 onnxruntime 1.14.1（1.15+ 导入 Win8+ API，
+#      在 Win7 上加载会报「找不到指定的程序」）；万一加载失败也不致命——语义批改会回退 Jaccard
+#      （solotalk/semantic.py 延迟 import，届时再试）。
 #   3. mpv 播放已隔离在子进程（mpv_process.py），主进程不再 import mpv / libmpv。
 from PyQt5.QtWidgets import QApplication  # noqa: E402
 from PyQt5.QtGui import QIcon  # noqa: E402

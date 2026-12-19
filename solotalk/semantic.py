@@ -14,6 +14,7 @@ bge-small-en-v1.5 计算语义相似度，比词面 Jaccard 更能容忍同义�
 未随包分发时不影响使用，只是回退到 Jaccard / 关键词覆盖。
 """
 
+import json
 import os
 import shutil
 
@@ -47,6 +48,84 @@ def _prepare_model_files(model_dir):
                for name in ("model.onnx", "model_optimized.onnx"))
 
 
+class _LocalBgeEmbedder:
+    """不依赖 fastembed：直接用 onnxruntime + tokenizers 跑 bge-small-en-v1.5。
+
+    Win7 版只能钉 onnxruntime 1.14.1（1.15+ 导入 Win8+ API），而 fastembed 0.4.x 要求
+    onnxruntime>=1.17，且它依赖的 tokenizers 0.20 / py-rust-stemmers 在 Win7 上也加载不了
+    （导入 WaitOnAddress），所以 Win7 构建不装 fastembed，走这里的精简实现：
+    与 fastembed 的 OnnxTextEmbedding 一致（BERT 分词 + CLS pooling + L2 归一化）。
+    """
+
+    def __init__(self, model_dir):
+        import onnxruntime as ort
+        from tokenizers import AddedToken, Tokenizer
+
+        onnx_path = None
+        for name in ("model_optimized.onnx", "model.onnx"):
+            p = os.path.join(model_dir, name)
+            if os.path.isfile(p):
+                onnx_path = p
+                break
+        if not onnx_path:
+            raise FileNotFoundError("缺少 model_optimized.onnx / model.onnx")
+
+        with open(os.path.join(model_dir, "config.json"), "r", encoding="utf-8") as f:
+            config = json.load(f)
+        tcfg = {}
+        tcfg_path = os.path.join(model_dir, "tokenizer_config.json")
+        if os.path.isfile(tcfg_path):
+            with open(tcfg_path, "r", encoding="utf-8") as f:
+                tcfg = json.load(f)
+        max_ctx = min(int(tcfg.get("model_max_length", 512) or 512),
+                      int(tcfg.get("max_length", 512) or 512))
+        tokenizer = Tokenizer.from_file(os.path.join(model_dir, "tokenizer.json"))
+        tokenizer.enable_truncation(max_length=max_ctx)
+        tokenizer.enable_padding(pad_id=int(config.get("pad_token_id", 0) or 0),
+                                 pad_token=tcfg.get("pad_token", "[PAD]"))
+        smap_path = os.path.join(model_dir, "special_tokens_map.json")
+        if os.path.isfile(smap_path):
+            with open(smap_path, "r", encoding="utf-8") as f:
+                smap = json.load(f)
+            for tok in smap.values():
+                try:
+                    if isinstance(tok, str):
+                        tokenizer.add_special_tokens([tok])
+                    elif isinstance(tok, dict):
+                        tokenizer.add_special_tokens([AddedToken(**tok)])
+                except Exception:
+                    pass
+
+        so = ort.SessionOptions()
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        self._sess = ort.InferenceSession(
+            onnx_path, providers=["CPUExecutionProvider"], sess_options=so)
+        self._input_names = {i.name for i in self._sess.get_inputs()}
+        self._tokenizer = tokenizer
+
+    def embed(self, documents, batch_size=16, **kwargs):
+        import numpy as np
+
+        if isinstance(documents, str):
+            documents = [documents]
+        docs = list(documents)
+        for start in range(0, len(docs), batch_size):
+            enc = self._tokenizer.encode_batch(docs[start:start + batch_size])
+            ids = np.array([e.ids for e in enc], dtype=np.int64)
+            mask = np.array([e.attention_mask for e in enc], dtype=np.int64)
+            feed = {"input_ids": ids}
+            if "attention_mask" in self._input_names:
+                feed["attention_mask"] = mask
+            if "token_type_ids" in self._input_names:
+                feed["token_type_ids"] = np.zeros_like(ids, dtype=np.int64)
+            out = self._sess.run(None, feed)[0]
+            cls = np.asarray(out)[:, 0, :].astype(np.float32)
+            norms = np.linalg.norm(cls, axis=1, keepdims=True)
+            cls = cls / np.maximum(norms, 1e-12)
+            for vec in cls:
+                yield vec
+
+
 def get_bge_model():
     """懒加载单例；不可用时返回 None，并把结论缓存下来避免重复探测。"""
     global _embedder, _initialized
@@ -63,35 +142,46 @@ def get_bge_model():
         print("[BGE] 缺少 ONNX 模型文件，回退 Jaccard/关键词覆盖")
         return None
 
+    embedder = None
+    last_error = None
     try:
         from fastembed import TextEmbedding
     except Exception as e:
-        print(f"[BGE] fastembed 不可用，回退 Jaccard/关键词覆盖: {e}")
-        return None
+        print(f"[BGE] fastembed 不可用，改用本地 onnxruntime 实现: {e}")
+    else:
+        # 只读本地模型，运行期不联网
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
+        # 不同 fastembed 版本的本地模型入口不同，逐个尝试，成功即用
+        candidates = [
+            dict(model_name="BAAI/bge-small-en-v1.5",
+                 specific_model_path=model_dir, local_files_only=True),
+            dict(model_name="BAAI/bge-small-en-v1.5",
+                 cache_dir=os.path.dirname(model_dir), local_files_only=True),
+            dict(model_name=model_dir, local_files_only=True),
+        ]
+        for kwargs in candidates:
+            try:
+                embedder = TextEmbedding(**kwargs)
+                list(embedder.embed(["warmup"]))
+                break
+            except Exception as e:
+                last_error = e
+                embedder = None
+        if embedder is None:
+            print(f"[BGE] fastembed 加载模型失败，改用本地 onnxruntime 实现: {last_error}")
 
-    # 只读本地模型，运行期不联网
-    os.environ.setdefault("HF_HUB_OFFLINE", "1")
-    # 不同 fastembed 版本的本地模型入口不同，逐个尝试，成功即用
-    candidates = [
-        dict(model_name="BAAI/bge-small-en-v1.5",
-             specific_model_path=model_dir, local_files_only=True),
-        dict(model_name="BAAI/bge-small-en-v1.5",
-             cache_dir=os.path.dirname(model_dir), local_files_only=True),
-        dict(model_name=model_dir, local_files_only=True),
-    ]
-    last_error = None
-    for kwargs in candidates:
+    if embedder is None:
         try:
-            embedder = TextEmbedding(**kwargs)
+            embedder = _LocalBgeEmbedder(model_dir)
             list(embedder.embed(["warmup"]))
-            _embedder = embedder
-            print("[BGE] 模型加载成功，开放题将使用语义相似度")
-            return _embedder
         except Exception as e:
-            last_error = e
-    print(f"[BGE] 模型加载失败，回退 Jaccard/关键词覆盖: {last_error}")
-    _embedder = None
-    return None
+            print(f"[BGE] 模型加载失败，回退 Jaccard/关键词覆盖: {e}")
+            embedder = None
+
+    if embedder is not None:
+        _embedder = embedder
+        print("[BGE] 模型加载成功，开放题将使用语义相似度")
+    return _embedder
 
 
 def _cosine(vec_a, vec_b):

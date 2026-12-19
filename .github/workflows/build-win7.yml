@@ -127,11 +127,13 @@ jobs:
           )
           $hasOrt = python -c "import importlib.util as u; print(1 if u.find_spec('onnxruntime') else 0)" 2>$null
           if ("$hasOrt".Trim() -eq '1') { $pyiArgs += @('--hidden-import', 'onnxruntime') }
+          $hasTok = python -c "import importlib.util as u; print(1 if u.find_spec('tokenizers') else 0)" 2>$null
+          if ("$hasTok".Trim() -eq '1') { $pyiArgs += @('--collect-all', 'tokenizers') }
           $hasFastembed = python -c "import importlib.util as u; print(1 if u.find_spec('fastembed') else 0)" 2>$null
           if ("$hasFastembed".Trim() -eq '1') {
             $pyiArgs += @('--collect-all', 'fastembed')
           } else {
-            Write-Host "[WARN] fastembed not installed: skip --collect-all (semantic scoring falls back to Jaccard)"
+            Write-Host "[INFO] fastembed not installed (Win7 build): semantic scoring uses local onnxruntime + tokenizers"
           }
           if (Test-Path 'bge-small-en-v1.5') {
             $pyiArgs += @('--add-data', "$env:GITHUB_WORKSPACE\bge-small-en-v1.5;bge-small-en-v1.5")
@@ -162,6 +164,31 @@ jobs:
           }
           Write-Host "[OK] Exe built."
 
+      # Win7 专用 libmpv：2023-09-24 之后的构建导入了 Win8+ API（GetSystemTimePreciseAsFileTime；
+      # 2026-11 起还有 ole32!CoIncrementMTAUsage/CoDecrementMTAUsage），Win7 加载会报
+      # 「无法定位输入点 CoDecrementMTAUsage 于动态链接库 ole32.dll 上」。
+      # 把最后一个验证可在 Win7 加载的构建直接解压进 mpv_dll，随安装包内置，首次启动即可播放。
+      - name: Install Win7-compatible libmpv into app folder
+        shell: pwsh
+        run: |
+          $mpvName = 'mpv-dev-x86_64-20230917-git-181eddc.7z'
+          $work = 'mpv_win7_tmp'
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          # SourceForge 对 Invoke-WebRequest 会返回 HTML 下载页 → 必须用 curl.exe 带 UA 跟随重定向
+          curl.exe -L -sS -A 'SoloTalk Desktop (Windows)' -o "$work\$mpvName" "https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/$mpvName"
+          $arc = Get-Item "$work\$mpvName"
+          if ($arc.Length -lt 20 * 1024 * 1024) { throw "libmpv archive too small: $($arc.Length)" }
+          curl.exe -L -sS -o "$work\7zr.exe" 'https://www.7-zip.org/a/7zr.exe'
+          & "$work\7zr.exe" x -y "-o$work" "$work\$mpvName" 'libmpv-2.dll' | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw '7zr failed to extract libmpv-2.dll' }
+          $dst = 'build_pyi_win7\SoloTalkZhongKao-Win7\mpv_dll'
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          Copy-Item "$work\libmpv-2.dll" "$dst\libmpv-2.dll" -Force
+          Set-Content -Path "$dst\_mpv_src.txt" -Value $mpvName -Encoding ascii -NoNewline
+          $dll = Get-Item "$dst\libmpv-2.dll"
+          if ($dll.Length -lt 20 * 1024 * 1024) { throw "libmpv-2.dll too small: $($dll.Length)" }
+          Write-Host "[OK] Win7 libmpv installed: $mpvName -> mpv_dll\libmpv-2.dll ($([math]::Round($dll.Length/1MB,1)) MB)"
+
       # 打包产物核验：_internal 下面必须有 Qt 的平台插件与核心 DLL
       - name: Verify Qt runtime in _internal (Win7)
         shell: pwsh
@@ -170,7 +197,9 @@ jobs:
           $need = @(
             'PyQt5\QtCore.pyd','PyQt5\QtGui.pyd','PyQt5\QtWidgets.pyd',
             'PyQt5\Qt5\bin\Qt5Core.dll','PyQt5\Qt5\bin\Qt5Gui.dll','PyQt5\Qt5\bin\Qt5Widgets.dll',
-            'PyQt5\Qt5\plugins\platforms\qwindows.dll'
+            'PyQt5\Qt5\plugins\platforms\qwindows.dll',
+            'onnxruntime\capi\onnxruntime_pybind11_state.pyd',
+            'tokenizers\tokenizers.cp38-win_amd64.pyd'
           )
           $missing = @()
           foreach ($n in $need) {

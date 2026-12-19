@@ -67,6 +67,20 @@ _MPV_VARIANT = "x86_64"
 _MPV_SF_FALLBACK_NAME = "mpv-dev-x86_64-20261030-git-8e5a96fc45.7z"
 _MPV_SF_FALLBACK_NAME_V3 = "mpv-dev-x86_64-v3-20261018-git-01e2533f31.7z"
 _MPV_GH_PROXIES = ["https://gh-proxy.com/"]
+# Win7 / Win8.0 专用的 libmpv-2.dll 构建：2023-09-24 起的构建开始导入 Win8+ API
+# （GetSystemTimePreciseAsFileTime，之后还有 ole32!CoIncrementMTAUsage/CoDecrementMTAUsage 等），
+# Win7 加载会报「无法定位输入点 ... 于动态链接库 ... 上」→ 固定到最后一个验证可加载的构建。
+_MPV_WIN7_BUILD = "mpv-dev-x86_64-20230917-git-181eddc.7z"
+_MPV_WIN7_FORBIDDEN_IMPORTS = frozenset((
+    b"CoDecrementMTAUsage",
+    b"CoIncrementMTAUsage",
+    b"GetSystemTimePreciseAsFileTime",
+    b"PathCchCanonicalizeEx",
+    b"PathAllocCombine",
+    b"WaitOnAddress",
+    b"RoGetActivationFactory",
+    b"GetDpiForMonitor",
+))
 _7Z_TOOL_URLS = ["https://www.7-zip.org/a/7zr.exe",
                  "https://downloads.sourceforge.net/project/sevenzip/7-Zip/24.09/7zr.exe"]
 _MPV_PKG_DIRNAME = "mpv_pkg"
@@ -240,6 +254,107 @@ def component_dir(key):
     return os.path.join(get_component_root(key), COMPONENT_DIRS[key])
 
 
+def _is_win_legacy():
+    """Win8.1 之前（Win7 6.1 / Win8.0 6.2）：没有 Win8.1+ API，新版 libmpv 无法加载。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        v = sys.getwindowsversion()
+        return (v.major, v.minor) < (6, 3)
+    except Exception:
+        return False
+
+
+_MPV_COMPAT_CACHE = {}
+
+
+def _pe_imports_any(path, wanted):
+    """PE 导入表里是否引用了 wanted 中的符号（纯字节解析，不加载 DLL，避免触发系统弹窗）。"""
+    import struct
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:2] != b"MZ":
+        return False
+    pe = struct.unpack_from("<I", data, 0x3c)[0]
+    if data[pe:pe + 4] != b"PE\0\0":
+        return False
+    nsec = struct.unpack_from("<H", data, pe + 6)[0]
+    optsz = struct.unpack_from("<H", data, pe + 20)[0]
+    opt = pe + 24
+    magic = struct.unpack_from("<H", data, opt)[0]
+    if magic not in (0x10b, 0x20b):
+        return False
+    is64 = magic == 0x20b
+    dd = opt + (112 if is64 else 96)
+    imp_rva = struct.unpack_from("<I", data, dd + 8)[0]
+    if not imp_rva:
+        return False
+    sec = opt + optsz
+    sections = []
+    for i in range(nsec):
+        vsz, va, rsz, raw = struct.unpack_from("<IIII", data, sec + i * 40 + 8)
+        sections.append((va, vsz, raw, rsz))
+
+    def r2o(rva):
+        for va, vsz, raw, rsz in sections:
+            if va <= rva < va + max(vsz, rsz):
+                return raw + (rva - va)
+        return None
+
+    off = r2o(imp_rva)
+    if off is None:
+        return False
+    step = 8 if is64 else 4
+    fmt = "<Q" if is64 else "<I"
+    high = 1 << (63 if is64 else 31)
+    while off + 20 <= len(data):
+        ilt, _ts, _fwd, name_rva, iat = struct.unpack_from("<IIIII", data, off)
+        if not (ilt or name_rva or iat):
+            break
+        toff = r2o(ilt or iat)
+        while toff is not None and toff + step <= len(data):
+            val = struct.unpack_from(fmt, data, toff)[0]
+            if not val:
+                break
+            if not (val & high):
+                noff = r2o(val & 0x7fffffff)
+                if noff is not None:
+                    end = data.find(b"\0", noff + 2)
+                    if end != -1 and data[noff + 2:end] in wanted:
+                        return True
+            toff += step
+        off += 20
+    return False
+
+
+def _mpv_legacy_ok(dll_path):
+    """旧版 Windows 上该 libmpv-2.dll 能否加载（查来源标记或 PE 导入表，不实际 LoadLibrary）。"""
+    if not _is_win_legacy():
+        return True
+    try:
+        marker = os.path.join(os.path.dirname(dll_path), "_mpv_src.txt")
+        if os.path.isfile(marker):
+            with open(marker, "r", encoding="utf-8", errors="ignore") as f:
+                return f.read().strip() == _MPV_WIN7_BUILD
+    except Exception:
+        return True
+    try:
+        st = os.stat(dll_path)
+        key = (dll_path, st.st_mtime_ns, st.st_size)
+    except Exception:
+        return True
+    cached = _MPV_COMPAT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        ok = not _pe_imports_any(dll_path, _MPV_WIN7_FORBIDDEN_IMPORTS)
+    except Exception:
+        ok = True
+    _MPV_COMPAT_CACHE.clear()
+    _MPV_COMPAT_CACHE[key] = ok
+    return ok
+
+
 def _component_valid(key, d):
     """目录里是否真有可用的组件（只查文件，不做加载）。"""
     try:
@@ -251,7 +366,8 @@ def _component_valid(key, d):
                     or os.path.isfile(os.path.join(d, "onnx", "model.onnx")))
         if key == "mpv":
             p = os.path.join(d, "libmpv-2.dll")
-            return os.path.isfile(p) and os.path.getsize(p) > 1024 * 1024
+            return (os.path.isfile(p) and os.path.getsize(p) > 1024 * 1024
+                    and _mpv_legacy_ok(p))
     except Exception:
         return False
     return False
@@ -303,6 +419,22 @@ def _fastembed_available():
     except Exception:
         return False
 
+
+def _semantic_available():
+    """语义批改能否使用：fastembed（Win10 构建）或本地 onnxruntime + tokenizers（Win7 构建）。"""
+    if _fastembed_available():
+        return True
+    try:
+        import importlib.util as _u
+        ort_ok = (sys.modules.get("onnxruntime") is not None
+                  or _u.find_spec("onnxruntime") is not None
+                  or os.path.isdir(os.path.join(INTERNAL_DIR, "onnxruntime")))
+        tok_ok = (_u.find_spec("tokenizers") is not None
+                  or os.path.isdir(os.path.join(INTERNAL_DIR, "tokenizers")))
+        return bool(ort_ok and tok_ok)
+    except Exception:
+        return False
+
 _MPV_DLL_DIR = None
 
 
@@ -316,7 +448,8 @@ def find_mpv_dll():
     for d in dirs:
         try:
             p = os.path.join(d, "libmpv-2.dll")
-            if os.path.isfile(p) and os.path.getsize(p) > 1024 * 1024:
+            if (os.path.isfile(p) and os.path.getsize(p) > 1024 * 1024
+                    and _mpv_legacy_ok(p)):
                 return p, d
         except Exception:
             continue
@@ -348,6 +481,11 @@ def _find_bundled_mpv_7z():
             names = [f for f in sorted(os.listdir(d))
                      if f.startswith("mpv-dev-x86_64") and f.endswith(".7z")
                      and os.path.getsize(os.path.join(d, f)) > 5 * 1024 * 1024]
+            if _is_win_legacy():
+                for f in names:
+                    if f == _MPV_WIN7_BUILD:
+                        return os.path.join(d, f)
+                continue
             for f in names:
                 if "-v2-" not in f and "-v3-" not in f:
                     return os.path.join(d, f)
@@ -395,8 +533,8 @@ def component_status(key):
                             else "缺少 model_optimized.onnx → Part B/C 回退关键词匹配")
             if st["ok"] and d != component_dir("bge"):
                 st["detail"] += "（安装包内置）"
-            if st["ok"] and not _fastembed_available():
-                st["detail"] += "（fastembed 不可用，语义评分不生效）"
+            if st["ok"] and not _semantic_available():
+                st["detail"] += "（onnxruntime/tokenizers 不可用，语义评分不生效）"
         elif key == "mpv":
             dll, d = find_mpv_dll()
             st["path"] = d or component_dir("mpv")
@@ -405,8 +543,11 @@ def component_status(key):
             st["version"] = ver
             st["detail"] = "可播放视频/音频" if st["ok"] else "缺少 libmpv-2.dll → 无法播放"
             if not st["ok"]:
+                _cur = os.path.join(component_dir("mpv"), "libmpv-2.dll")
                 _bz = _find_bundled_mpv_7z()
-                if _bz:
+                if os.path.isfile(_cur) and not _mpv_legacy_ok(_cur):
+                    st["detail"] = "当前 libmpv-2.dll 不兼容 Windows 7（需要 Win8+ API）→ 请重新下载"
+                elif _bz:
                     st["detail"] = ("安装包已带压缩包（首次启动本地解压，无需联网）"
                                     f"：{os.path.basename(_bz)}")
     except Exception as e:
@@ -761,6 +902,10 @@ def _mpv_sf_urls():
 
 
 def _mpv_asset_urls():
+    if _is_win_legacy():
+        # Win7/Win8.0：最新构建导入了 Win8+ API（CoIncrementMTAUsage / GetSystemTimePreciseAsFileTime 等），
+        # 加载即报「无法定位输入点 ...」→ 只下载固定验证可用的构建
+        return [_MPV_SF_DL.format(name=_MPV_WIN7_BUILD)]
     urls = list(_mpv_sf_urls())
     gh = None
     try:

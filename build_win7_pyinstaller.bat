@@ -76,10 +76,11 @@ if not defined PA_DLL (
 echo [OK] PortAudio: %PA_DLL%
 
 set "PA_ADD=;sounddevice\_sounddevice_data\portaudio-binaries"
-rem optional deps: only collect when installed (missing fastembed falls back to Jaccard)
+rem optional deps: only collect when installed (Win7 build has no fastembed; semantic uses ORT+tokenizers)
 set "PYI_OPT="
 python -c "import importlib.util as u, sys; sys.exit(0 if u.find_spec('fastembed') else 1)" && set "PYI_OPT=%PYI_OPT% --collect-all fastembed"
 python -c "import importlib.util as u, sys; sys.exit(0 if u.find_spec('onnxruntime') else 1)" && set "PYI_OPT=%PYI_OPT% --hidden-import onnxruntime"
+python -c "import importlib.util as u, sys; sys.exit(0 if u.find_spec('tokenizers') else 1)" && set "PYI_OPT=%PYI_OPT% --collect-all tokenizers"
 set "PYI_DATA="
 if defined HAVE_MODEL set "PYI_DATA=--add-data %CD%\vosk-model-small-en-us-0.15;vosk-model-small-en-us-0.15"
 set HAVE_BGE=
@@ -130,6 +131,18 @@ if exist "%SystemRoot%\System32\concrt140.dll" (copy /y "%SystemRoot%\System32\c
 rem ---- Win7 UCRT forwarders + ucrtbase -> exe dir and _internal ----
 for %%D in (ucrtbase.dll api-ms-win-crt-heap-l1-1-0.dll api-ms-win-crt-runtime-l1-1-0.dll api-ms-win-crt-string-l1-1-0.dll api-ms-win-crt-math-l1-1-0.dll api-ms-win-crt-stdio-l1-1-0.dll api-ms-win-crt-convert-l1-1-0.dll api-ms-win-crt-time-l1-1-0.dll api-ms-win-crt-locale-l1-1-0.dll api-ms-win-crt-filesystem-l1-1-0.dll api-ms-win-crt-environment-l1-1-0.dll api-ms-win-crt-utility-l1-1-0.dll api-ms-win-crt-process-l1-1-0.dll api-ms-win-crt-multibyte-l1-1-0.dll api-ms-win-crt-conio-l1-1-0.dll api-ms-win-crt-private-l1-1-0.dll) do if exist "%SystemRoot%\System32\%%D" (copy /y "%SystemRoot%\System32\%%D" "%DIST%\%%D" >nul & copy /y "%SystemRoot%\System32\%%D" "%DIST%\_internal\%%D" >nul)
 echo [OK] Win7 runtime DLLs copied
+
+rem ---- Win7-compatible libmpv -> mpv_dll (2023-09-17; newer builds import Win8+ APIs) ----
+set "MPV_NAME=mpv-dev-x86_64-20230917-git-181eddc.7z"
+set "MPV_TMP=%TEMP%\solotalk_mpv_pkg"
+if not exist "%MPV_TMP%" mkdir "%MPV_TMP%"
+if not exist "%MPV_TMP%\%MPV_NAME%" curl.exe -L -sS -A "SoloTalk Desktop (Windows)" -o "%MPV_TMP%\%MPV_NAME%" "https://downloads.sourceforge.net/project/mpv-player-windows/libmpv/%MPV_NAME%"
+if not exist "%MPV_TMP%\7zr.exe" curl.exe -L -sS -o "%MPV_TMP%\7zr.exe" "https://www.7-zip.org/a/7zr.exe"
+"%MPV_TMP%\7zr.exe" x -y "-o%MPV_TMP%" "%MPV_TMP%\%MPV_NAME%" libmpv-2.dll >nul
+if not exist "%DIST%\mpv_dll" mkdir "%DIST%\mpv_dll"
+copy /y "%MPV_TMP%\libmpv-2.dll" "%DIST%\mpv_dll\libmpv-2.dll" >nul
+echo %MPV_NAME%>"%DIST%\mpv_dll\_mpv_src.txt"
+echo [OK] Win7 libmpv installed into mpv_dll
 
 rem ---- locate Inno Setup (6 or 7) ----
 set "ISCC="
