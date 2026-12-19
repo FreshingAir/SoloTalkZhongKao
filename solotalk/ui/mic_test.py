@@ -31,7 +31,7 @@ class MicTestDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("麦克风测试")
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
-        _ico = resolve_resource_file("xixi.ico")
+        _ico = resolve_resource_file("icon.ico")
         if _ico:
             self.setWindowIcon(QIcon(_ico))
         self.setMinimumWidth(580)

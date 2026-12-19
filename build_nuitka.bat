@@ -66,6 +66,7 @@ rem CCFLAGS is read by Nuitka and appended to cl.exe, matching CI and reducing /
 set CCFLAGS=/Zm800
 set FLAGS=--standalone --enable-plugin=pyqt5 --low-memory --msvc=latest --assume-yes-for-downloads
 set FLAGS=%FLAGS% --windows-console-mode=disable --output-dir=build
+if exist "icon.ico" set FLAGS=%FLAGS% --windows-icon-from-ico=icon.ico
 set FLAGS=%FLAGS% --include-package=vosk
 set FLAGS=%FLAGS% --include-package=mpv
 set FLAGS=%FLAGS% --include-package=sounddevice

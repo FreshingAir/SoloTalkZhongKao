@@ -107,14 +107,9 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
         self.pkg = None
         self.session = None
         self.scheme_key = DEFAULT_SCHEME
-        # 播放后端 = mpv（libmpv-2.dll）；不可用时抛出带原因的错误
-        if not MPV_AVAILABLE:
-            init_mpv_backend()
-        if not MPV_AVAILABLE:
-            raise RuntimeError(MPV_LOAD_ERROR.get("title", "播放组件不可用")
-                               if isinstance(MPV_LOAD_ERROR, dict) else "播放组件不可用")
-        # 播放走独立的 mpv 子进程（libmpv 偶发原生崩溃不会拖垮界面）；
-        # 子进程内仍然用 mpv_backend.MpvPlayer，主进程不加载 libmpv。
+        # 播放走独立的 mpv 子进程（libmpv 偶发原生崩溃不会拖垮界面）。
+        # 主进程不再直接加载 libmpv：libmpv 的加载成功与否由子进程判定，
+        # 这里只取进程代理，绝不因主进程里「MPV_AVAILABLE 被重置 / 旧值」而抛异常。
         from ...mpv_process import get_mpv_process
         self.player = get_mpv_process()
         self.player.on_ended = lambda: self.signal_player_ended.emit()
@@ -163,10 +158,12 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
         self.signal_finished.connect(self._on_exam_finished)
         self.signal_player_playing.connect(self._on_player_playing)
         self.signal_player_ended.connect(self._on_player_ended)
-        # 把 video_frame 的句柄交给播放器并预热实例（都在主线程做）
+        # 把 video_frame 的句柄交给播放器并预热子进程（都在主线程做）
         try:
             self._bind_video_frame()
-            self.player.prewarm()
+            ok = self.player.prewarm()
+            if not ok:
+                print("[MPV] 播放子进程预热未就绪（首次播放时会自动重试）")
         except Exception as e:
             print(f"[MPV] 预热失败（不影响正常播放）: {e}")
 

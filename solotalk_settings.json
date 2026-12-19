@@ -1,3 +1,4 @@
 {
-  "ui_font": "Microsoft YaHei UI"
+  "ui_font": "Microsoft YaHei UI",
+  "auto_check_update": true
 }

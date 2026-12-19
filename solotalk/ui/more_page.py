@@ -24,7 +24,7 @@ BILIBILI_URL = "https://space.bilibili.com/1667914290"
 QQ_JOIN_URL = "https://qm.qq.com/q/o4Yfw2jsDm"
 QQ_GROUP_NO = "1091799764"
 QR_FILENAME = "qq_group_qr.jpg"
-ICON_FILENAME = "xixi.ico"
+ICON_FILENAME = "icon.ico"
 LABEL_W = 96
 
 

@@ -72,6 +72,7 @@ rem --collect-all onnxruntime: its quantization/transformers/tools/datasets
 rem submodules crash PyInstaller's isolated import subprocess (0xC0000005).
 pyinstaller --noconfirm --onedir --windowed ^
   --name SoloTalkZhongKao ^
+  --icon "%CD%\icon.ico" ^
   --distpath build_pyi --workpath build_pyi_work --specpath build_pyi_spec ^
   %PYI_DATA% ^
   --add-binary "%PA_DLL%%PA_ADD%" ^

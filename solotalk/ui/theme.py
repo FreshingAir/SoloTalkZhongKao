@@ -16,7 +16,7 @@ from PyQt5.QtWidgets import (QApplication, QDialog, QFrame, QHBoxLayout, QLabel,
                              QVBoxLayout, QWidget, QAction)
 from PyQt5.QtCore import (QByteArray, QEasingCurve, QObject, QPoint, QPropertyAnimation,
                           Qt, pyqtSignal)
-from PyQt5.QtGui import QFont, QFontDatabase, QPainter, QPixmap
+from PyQt5.QtGui import QFont, QFontDatabase, QIcon, QPainter, QPixmap
 
 from ..paths import resolve_resource_file
 
@@ -597,6 +597,14 @@ class FluentMessageDialog(QDialog):
         self.setModal(True)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
         self.setMinimumWidth(min_width)
+        # 无父窗口时不会继承主窗图标，主动补上（统一用 icon.ico）
+        try:
+            if not self.windowIcon().isNull() or QApplication.windowIcon().isNull():
+                _ip = resolve_resource_file("icon.ico")
+                if _ip:
+                    self.setWindowIcon(QIcon(_ip))
+        except Exception:
+            pass
         self.setObjectName("fmRoot")
         self.setStyleSheet(
             f"#fmRoot {{ background:qlineargradient(x1:0,y1:0,x2:0,y2:1,"
@@ -647,18 +655,24 @@ class FluentMessageDialog(QDialog):
 
     @staticmethod
     def _btn_qss(kind):
+        # 统一补上禁用态（灰底灰字），否则 disabled 时仍显示蓝色主按钮
+        disabled = ("QPushButton:disabled { background:#E8EEF4; border:1px solid #E8EEF4;"
+                    " color:#A6B3BF; font-weight:normal; }")
         if kind == "primary":
             return (f"QPushButton {{ background:{ACCENT_DEEP}; border:none;"
                     f" border-radius:10px; padding:0 22px; color:#FFFFFF;"
                     f" font-weight:bold; }}"
-                    f"QPushButton:hover {{ background:{ACCENT}; }}")
+                    f"QPushButton:hover {{ background:{ACCENT}; }}"
+                    + disabled)
         if kind == "danger":
             return ("QPushButton { background:#FFFFFF; border:1px solid #F0D5D5;"
                     " border-radius:10px; padding:0 22px; color:#C0392B; }"
-                    "QPushButton:hover { background:#FDECEC; }")
+                    "QPushButton:hover { background:#FDECEC; }"
+                    + disabled)
         return (f"QPushButton {{ background:#FFFFFF; border:1px solid {BD};"
                 f" border-radius:10px; padding:0 22px; color:{SUB}; }}"
-                f"QPushButton:hover {{ background:{LINE}; }}")
+                f"QPushButton:hover {{ background:{LINE}; }}"
+                + disabled)
 
     def _choose(self, key):
         self.clicked_key = key

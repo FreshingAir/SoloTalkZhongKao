@@ -13,7 +13,7 @@ from .paths import BASE_DIR, resolve_resource_file
 EXT = ".solo"
 PROG_ID = "SoloTalk.SoloPackage"
 PROG_NAME = "SoloTalk 题目包"
-ICON_NAME = "xixi.ico"
+ICON_NAME = "icon.ico"
 
 _CLASSES = r"Software\Classes"
 _EXT_KEY = _CLASSES + "\\" + EXT

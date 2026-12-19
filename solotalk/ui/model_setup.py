@@ -368,7 +368,7 @@ class ModelSetupDialog(QDialog):
         self.setModal(True)
         self.setWindowFlags((self.windowFlags() | Qt.WindowMinimizeButtonHint)
                             & ~Qt.WindowContextHelpButtonHint)
-        _ico = resolve_resource_file("xixi.ico")
+        _ico = resolve_resource_file("icon.ico")
         if _ico:
             self.setWindowIcon(QIcon(_ico))
         self.setMinimumWidth(600)
@@ -489,9 +489,9 @@ class ModelSetupDialog(QDialog):
             b.setMinimumWidth(104)
             bind_font(b, 13, medium=(kind == "primary"))
             b.setStyleSheet(FluentMessageDialog._btn_qss(kind))
-        self.btn_cancel.setVisible(False)
-        self.btn_manual.setVisible(False)
-        self.btn_close.setVisible(True)   # 「完成」常显：下载结束后可关闭
+        self.btn_cancel.setVisible(False)   # 只在下载进行中出现
+        self.btn_manual.setVisible(False)   # 只在有失败项时出现
+        self.btn_close.setVisible(False)    # 只在下载结束后出现
         self.btn_start.clicked.connect(self._start)
         self.btn_cancel.clicked.connect(self._cancel)
         self.btn_manual.clicked.connect(self._open_manual)
@@ -535,10 +535,12 @@ class ModelSetupDialog(QDialog):
         self.worker.sig_progress.connect(self._on_progress)
         self.worker.sig_item.connect(self._on_item)
         self.worker.sig_done.connect(self._on_done)
+        # 下载中：开始下载置灰（防重复点击），改为显示「取消下载」；「完成」此时不该出现
         self.btn_start.setEnabled(False)
         self.btn_cancel.setVisible(True)
         self.btn_cancel.setEnabled(True)
         self.btn_manual.setVisible(False)
+        self.btn_close.setVisible(False)
         self.btn_skip.setEnabled(False)
         self.worker.start()
 

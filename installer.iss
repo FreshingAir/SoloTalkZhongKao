@@ -6,15 +6,22 @@
 ;  renders Chinese correctly.
 ; =====================================================================
 
-#define MyAppName "SoloTalk 中考专版"
-#define MyAppVersion "0.5"
+#define MyAppName "SoloTalk 中考版"
+#define MyAppVersion "2.8"
 #define MyAppPublisher "SoloTalk"
 #define MyAppExeName "SoloTalkZhongKao.exe"
 
-; 应用目录可由构建方覆盖：Nuitka 作业默认用 build\main.dist，
-; PyInstaller 作业调用 ISCC 时用 /DSrcDir=<路径> 覆盖（见 #ifndef 守卫）
+; 应用目录可由构建方覆盖：优先取 /DSrcDir=<路径>（PyInstaller / CI 用），
+; 未指定时自动识别：有 build\main.dist（Nuitka）就用它，否则用 build_pyi\SoloTalkZhongKao（PyInstaller），
+; 都没有则报错提示先构建。
 #ifndef SrcDir
-  #define SrcDir "build\main.dist"
+  #if FileExists("build\main.dist\SoloTalkZhongKao.exe")
+    #define SrcDir "build\main.dist"
+  #elif FileExists("build_pyi\SoloTalkZhongKao\SoloTalkZhongKao.exe")
+    #define SrcDir "build_pyi\SoloTalkZhongKao"
+  #else
+    #define SrcDir "build\main.dist"
+  #endif
 #endif
 
 [Setup]
@@ -33,6 +40,7 @@ ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=lowest
 DisableDirPage=auto
+SetupIconFile=icon.ico
 DisableProgramGroupPage=yes
 ChangesAssociations=yes
 
@@ -42,6 +50,8 @@ Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 
 [Files]
 Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+; 程序图标：源码运行时文件关联指向安装目录下的 icon.ico
+Source: "icon.ico"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\tts_cache"
@@ -53,7 +63,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："
-Name: "fileassoc"; Description: "将 .solo 题目包关联到 {#MyAppName}（双击直接打开）"; GroupDescription: "附加任务："
+Name: "fileassoc"; Description: "将 .solo 题目包关联到 {#MyAppName}"; GroupDescription: "附加任务："
 
 [Registry]
 ; .solo -> SoloTalk.SoloPackage；只写当前用户（PrivilegesRequired=lowest 时 HKA 即 HKCU）

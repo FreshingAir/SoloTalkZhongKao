@@ -29,7 +29,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"SoloTalk 中考版 {APP_VERSION} — 单机版听说模考编辑器")
         self.setMinimumSize(1024, 700)
 
-        _icon_path = resolve_resource_file("xixi.ico")
+        _icon_path = resolve_resource_file("icon.ico")
         if _icon_path:
             self.setWindowIcon(QIcon(_icon_path))
 

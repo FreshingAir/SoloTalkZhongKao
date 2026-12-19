@@ -105,7 +105,7 @@ def main():
     #    「无法启动」弹窗都是 QWidget，早于 QApplication 创建会直接报
     #    "Must construct a QApplication before a QWidget"。
     app = QApplication(sys.argv)
-    _app_icon = resolve_resource_file("xixi.ico")
+    _app_icon = resolve_resource_file("icon.ico")
     if _app_icon:
         app.setWindowIcon(QIcon(_app_icon))
     app.setStyle("Fusion")
