@@ -23,6 +23,7 @@
 import os
 import sys
 import time
+import ctypes
 import threading
 
 from . import models_mgr as _mm
@@ -74,6 +75,10 @@ def init_mpv_backend():
     if sys.platform == "win32":
         try:
             os.add_dll_directory(d)
+        except Exception:
+            pass
+        try:
+            ctypes.windll.kernel32.SetDllDirectoryW(d)   # Win7 回退
         except Exception:
             pass
         os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
@@ -178,6 +183,21 @@ def shutdown_mpv():
 
 
 # ======================== 播放器 ========================
+def _default_vo():
+    """默认视频输出：Win7 用 direct3d（老驱动上 d3d11/gpu 常失败），Win8+ 用 gpu。
+
+    Win7 若显卡驱动支持 D3D11，也可设 SOLOTALK_MPV_VO=gpu 提升兼容性。
+    """
+    try:
+        if sys.platform == "win32":
+            ver = sys.getwindowsversion()
+            if ver.major < 8:   # Win7 / Win8.0 之前：用 direct3d
+                return "direct3d"
+    except Exception:
+        pass
+    return "gpu"
+
+
 class MpvPlayer:
     """嵌入 Qt 窗口的 mpv 播放器（一个程序一个实例，主线程同步调用）。
 
@@ -205,7 +225,7 @@ class MpvPlayer:
         with self._lk:
             if self._mpv is not None or not MPV_AVAILABLE:
                 return self._mpv
-            _vo = self._vo_override or os.environ.get("SOLOTALK_MPV_VO", "gpu")
+            _vo = self._vo_override or os.environ.get("SOLOTALK_MPV_VO") or _default_vo()
             opts = dict(
                 vo=_vo,
                 hwdec="no",                 # 禁硬解（硬解是嵌入窗口卡死诱因）

@@ -432,7 +432,14 @@ def refresh_runtime_paths():
             try:
                 ctypes.windll.kernel32.AddDllDirectory(d)
             except Exception:
-                pass
+                try:
+                    ctypes.windll.kernel32.SetDllDirectoryW(d)
+                except Exception:
+                    pass
+                try:
+                    os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+                except Exception:
+                    pass
     try:
         from .semantic import release_bge_model
         release_bge_model()
@@ -691,6 +698,7 @@ def _cpu_family_model():
 
 
 def _cpu_has_avx():
+    """Win7 没有 GetEnabledXStateFeatures（Win7 SP1 才带 AVX 上下文支持），探测失败按有 AVX 处理（保守用通用版 mpv）。"""
     try:
         _x = ctypes.windll.kernel32.GetEnabledXStateFeatures()
         if _x is None:

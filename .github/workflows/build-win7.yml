@@ -1,0 +1,159 @@
+name: Windows 7 Build (PyInstaller, Python 3.8)
+
+# 触发：仅手动运行（Actions → 本工作流 → Run workflow）。
+# 产物：SoloTalk-installer-win7（安装包）+ SoloTalk-portable-win7（免安装目录）
+#
+# Win7 可用的关键约束：
+#   1. Python 必须是 3.8（3.9+ 依赖 Win10 才有的 api-ms-win-core-path-l1-1-0.dll，Win7 直接报错）；
+#   2. 只用 PyInstaller 打包（Win7 构建不引入 Nuitka）；
+#   3. 依赖固定为仍支持 cp38 的最后版本（requirements-win7.txt）。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # 允许创建 GitHub Release
+
+jobs:
+  build-windows7-pyinstaller:
+    name: Build Windows 7 installer (PyInstaller + Python 3.8)
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.8
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.8'
+          architecture: 'x64'
+          cache: 'pip'
+          cache-dependency-path: requirements-win7.txt
+
+      - name: Install Inno Setup (for installer)
+        shell: pwsh
+        run: choco install -y --no-progress innosetup
+
+      - name: Install Python deps (Win7 pinned)
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-win7.txt
+          python -m pip install "pyinstaller>=6.11,<7"
+
+      # PyQt5-Qt5 5.15.2 自带 2020 年的 MSVCP140.dll（14.26）。先加载它、再 import onnxruntime
+      # 会触发 0xC0000005。用 runner 上较新的 VC++ 运行库覆盖，让 Qt 与 onnxruntime 共用一份。
+      - name: Patch PyQt5 bundled MSVC runtime
+        shell: pwsh
+        run: |
+          $pyqtDir = (python -c "import PyQt5, os; print(os.path.dirname(PyQt5.__file__))").Trim()
+          $qtBin = Join-Path $pyqtDir 'Qt5\bin'
+          if (-not (Test-Path $qtBin)) { throw "PyQt5 Qt5 bin dir not found: $qtBin" }
+          foreach ($dll in 'msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','vcruntime140.dll','vcruntime140_1.dll','concrt140.dll') {
+            $src = Join-Path $env:SystemRoot "System32\$dll"
+            $dst = Join-Path $qtBin $dll
+            if ((Test-Path $src) -and (Test-Path $dst)) {
+              $old = (Get-Item $dst).VersionInfo.FileVersion
+              Copy-Item $src $dst -Force
+              Write-Host "[OK] $dll : $old -> $((Get-Item $src).VersionInfo.FileVersion)"
+            }
+          }
+          Write-Host "[OK] PyQt5 MSVC runtime patched."
+
+      - name: Ensure clean main.py entry
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'main.py')) {
+            $src = Get-ChildItem -Path . -Filter 'SoloTalk*.py' | Select-Object -First 1
+            if (-not $src) { throw 'No SoloTalk*.py entry file found in repo.' }
+            Copy-Item $src.FullName 'main.py'
+          }
+          Write-Host "Using entry: $((Resolve-Path 'main.py').Path)"
+
+      # vosk 模型（约 40MB）不进仓库，构建时从官方源下载并解压，让应用自带语音自动评测
+      - name: Download & extract Vosk English model
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip' -OutFile 'vosk.zip' -UseBasicParsing
+          Expand-Archive -Path 'vosk.zip' -DestinationPath . -Force
+          Remove-Item 'vosk.zip'
+          $mdl = 'vosk-model-small-en-us-0.15\am\final.mdl'
+          if (-not (Test-Path $mdl)) { throw "Vosk model not extracted: $mdl" }
+          Write-Host "[OK] Vosk model ready."
+
+      - name: Build with PyInstaller (onedir, Win7)
+        shell: pwsh
+        run: |
+          # sounddevice 是单文件模块，--collect-all 收集不到它的 PortAudio DLL；
+          # 手动定位 wheel 内 libportaudio*.dll，并放进运行期查找路径。
+          $paDll = python -c "import glob,os,sounddevice; p=os.path.join(os.path.dirname(sounddevice.__file__),'_sounddevice_data','portaudio-binaries'); print(glob.glob(os.path.join(p,'libportaudio*.dll'))[0])"
+          if (-not $paDll) { throw 'PortAudio DLL not found in sounddevice package.' }
+          Write-Host "[OK] PortAudio: $paDll"
+          $pyiArgs = @(
+            '--noconfirm', '--onedir', '--windowed',
+            '--name', 'SoloTalkZhongKao-Win7',
+            '--icon', "$env:GITHUB_WORKSPACE\icon.ico",
+            '--distpath', 'build_pyi_win7',
+            '--workpath', 'build_pyi_win7_work',
+            '--specpath', 'build_pyi_win7_spec',
+            '--add-data', "$env:GITHUB_WORKSPACE\vosk-model-small-en-us-0.15;vosk-model-small-en-us-0.15",
+            '--add-binary', "$paDll;sounddevice/_sounddevice_data/portaudio-binaries",
+            '--collect-all', 'pyttsx3',
+            '--collect-all', 'mpv',
+            '--collect-all', 'vosk',
+            '--collect-all', 'fastembed',
+            '--hidden-import', 'onnxruntime',
+            '--exclude-module', 'onnxruntime.quantization',
+            '--exclude-module', 'onnxruntime.transformers',
+            '--exclude-module', 'onnxruntime.tools',
+            '--exclude-module', 'onnxruntime.datasets'
+          )
+          if (Test-Path 'bge-small-en-v1.5') {
+            $pyiArgs += @('--add-data', "$env:GITHUB_WORKSPACE\bge-small-en-v1.5;bge-small-en-v1.5")
+          }
+          if (Test-Path 'material') {
+            $pyiArgs += @('--add-data', "$env:GITHUB_WORKSPACE\material;material")
+          }
+          $pyiArgs += 'main.py'
+          pyinstaller @pyiArgs
+          if (-not (Test-Path 'build_pyi_win7\SoloTalkZhongKao-Win7\SoloTalkZhongKao-Win7.exe')) {
+            throw 'PyInstaller did not produce build_pyi_win7\SoloTalkZhongKao-Win7\SoloTalkZhongKao-Win7.exe'
+          }
+          Write-Host "[OK] Exe built."
+
+      - name: Build installer (Inno Setup, Win7)
+        shell: pwsh
+        run: |
+          $iscc = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files (x86)\Inno Setup 7\ISCC.exe'
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw 'ISCC.exe not found after choco install.' }
+          & $iscc "/DSrcDir=build_pyi_win7\SoloTalkZhongKao-Win7" "/DMyAppExeName=SoloTalkZhongKao-Win7.exe" "/DOutBase=SoloTalk-Win7-Setup" 'installer.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed.' }
+          $setup = Get-ChildItem 'installer\SoloTalk-Win7-Setup*.exe' -ErrorAction Stop | Select-Object -First 1
+          Write-Host "[OK] Installer: $($setup.FullName)"
+
+      - name: Upload portable app folder (Win7)
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoloTalk-portable-win7
+          path: build_pyi_win7/SoloTalkZhongKao-Win7
+          if-no-files-found: error
+
+      - name: Upload installer (Win7)
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoloTalk-installer-win7
+          path: installer/SoloTalk-Win7-Setup*.exe
+          if-no-files-found: error
+
+      # 仅在推送 v* 标签时，把安装包作为 GitHub Release 资产发布
+      - name: Create GitHub Release (tag only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            installer/SoloTalk-Win7-Setup*.exe
+          draft: true

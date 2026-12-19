@@ -1,0 +1,17 @@
+# SoloTalk 中考版 — Windows 7 运行期依赖（Python 3.8，x64）
+# 安装：python -m pip install -r requirements-win7.txt
+# Win7 只能用 Python 3.8（3.9+ 依赖 Win10 才有的 api-ms-win-core-path-l1-1-0.dll）；
+# 下列包固定为仍支持 cp38 的最后版本，避免安装报 "No matching distribution"。
+
+PyQt5==5.15.11
+PyQt5-Qt5==5.15.2
+pyttsx3==2.99
+sounddevice==0.5.6
+vosk==0.3.45
+python-mpv==1.0.6
+numpy==1.24.4
+scipy==1.10.1
+edge-tts==7.3.1
+# 开放题语义批改（可选）：fastembed 0.4.x 是最后支持 Py3.8 的版本；缺它自动回退 Jaccard
+fastembed==0.4.2
+onnxruntime==1.19.2

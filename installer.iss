@@ -9,7 +9,9 @@
 #define MyAppName "SoloTalk 中考版"
 #define MyAppVersion "2.8"
 #define MyAppPublisher "SoloTalk"
-#define MyAppExeName "SoloTalkZhongKao.exe"
+#ifndef MyAppExeName
+  #define MyAppExeName "SoloTalkZhongKao.exe"
+#endif
 
 ; 应用目录可由构建方覆盖：优先取 /DSrcDir=<路径>（PyInstaller / CI 用），
 ; 未指定时自动识别：有 build\main.dist（Nuitka）就用它，否则用 build_pyi\SoloTalkZhongKao（PyInstaller），
@@ -17,6 +19,8 @@
 #ifndef SrcDir
   #if FileExists("build\main.dist\SoloTalkZhongKao.exe")
     #define SrcDir "build\main.dist"
+  #elif FileExists("build_pyi_win7\SoloTalkZhongKao-Win7\SoloTalkZhongKao-Win7.exe")
+    #define SrcDir "build_pyi_win7\SoloTalkZhongKao-Win7"
   #elif FileExists("build_pyi\SoloTalkZhongKao\SoloTalkZhongKao.exe")
     #define SrcDir "build_pyi\SoloTalkZhongKao"
   #else
@@ -33,7 +37,10 @@ DefaultDirName={userpf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
 OutputDir=installer
-OutputBaseFilename={#MyAppName}-Setup
+#ifndef OutBase
+  #define OutBase "{#MyAppName}-Setup"
+#endif
+OutputBaseFilename={#OutBase}
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64

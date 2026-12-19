@@ -33,22 +33,32 @@ BASE_DIR = _BASE_DIR
 SCRIPT_DIR = _BASE_DIR
 INTERNAL_DIR = os.path.join(_BASE_DIR, "_internal")
 
-if sys.platform == "win32":
+def _add_dll_dir(path):
+    """注册 DLL 搜索目录：Win8+ 用 AddDllDirectory；Win7 没有这个 API（只能 SetDllDirectoryW / 改 PATH）。"""
+    if not path:
+        return
     try:
-        ctypes.windll.kernel32.AddDllDirectory(SCRIPT_DIR)
+        ctypes.windll.kernel32.AddDllDirectory(path)
+        return
     except Exception:
         pass
+    try:
+        ctypes.windll.kernel32.SetDllDirectoryW(path)
+    except Exception:
+        pass
+    try:
+        os.environ["PATH"] = path + os.pathsep + os.environ.get("PATH", "")
+    except Exception:
+        pass
+
+
+if sys.platform == "win32":
+    _add_dll_dir(SCRIPT_DIR)
     if getattr(sys, "frozen", False) and os.path.isdir(INTERNAL_DIR):
-        try:
-            ctypes.windll.kernel32.AddDllDirectory(INTERNAL_DIR)
-        except Exception:
-            pass
+        _add_dll_dir(INTERNAL_DIR)
         _ort_dll_dir = os.path.join(INTERNAL_DIR, "onnxruntime", "capi")
         if os.path.isdir(_ort_dll_dir):
-            try:
-                ctypes.windll.kernel32.AddDllDirectory(_ort_dll_dir)
-            except Exception:
-                pass
+            _add_dll_dir(_ort_dll_dir)
 
 
 # ========== 诊断日志 ==========
