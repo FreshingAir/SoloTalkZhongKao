@@ -17,23 +17,45 @@ import os
 import sys
 import json
 import time
+import tempfile
 import threading
 import subprocess
 
 # ---------- 子进程侧（libmpv 只在这里加载） ----------
 
-def _probe_file(path):
-    """无窗口探测音视频时长（秒）；独立实例，用完即释放。"""
+_probe_player = None
+
+
+def _get_probe_player():
+    """惰性创建并复用探测用 mpv 实例（不 terminate，避免拖垮 worker 进程）。"""
+    global _probe_player
+    if _probe_player is not None:
+        return _probe_player
     try:
         from . import mpv_backend
         if not mpv_backend.MPV_AVAILABLE:
             return None
-        p = mpv_backend.mpv.MPV(
-            vo="null", ao="null", audio="no", video="no", idle=True,
-            config=False, input_default_bindings=False, input_vo_keyboard=False,
+        _probe_player = mpv_backend.mpv.MPV(
+            vo="null", ao="null", idle=True, config=False,
+            input_default_bindings=False, input_vo_keyboard=False,
             osc=False, osd_level=0, terminal="no", really_quiet="yes",
-            keep_open="always",
+            start_event_thread=False,
         )
+    except Exception:
+        _probe_player = None
+    return _probe_player
+
+
+def _probe_file(path):
+    """无窗口探测音视频时长（秒）；复用探测实例，用完 stop 不销毁。
+
+    注意不能把 audio/video 都设为 "no"（那样 demuxer 拿不到 duration），
+    也不能 terminate 实例（在 worker 进程里会偶发原生崩溃导致管道断开）。
+    """
+    try:
+        p = _get_probe_player()
+        if p is None or not path:
+            return None
         try:
             p.command("loadfile", path, "replace")
             for _ in range(40):
@@ -43,14 +65,10 @@ def _probe_file(path):
                     d = None
                 if d and d > 0:
                     return float(d)
-                time.sleep(0.1)
+                time.sleep(0.05)
         finally:
             try:
                 p.command("stop")
-            except Exception:
-                pass
-            try:
-                p.terminate()
             except Exception:
                 pass
     except Exception:
@@ -63,24 +81,31 @@ def _worker_main():
     # 子进程里协议通道用原始 fd：sys.stdout 一旦被 paths 的 console tee 包走就
     # 不再返回文本，所以先把 fd 1 复制一份独立的二进制流专门写给主进程。
     try:
+        import faulthandler
+        faulthandler.enable()
+    except Exception:
+        pass
+    try:
         proto_fd = os.dup(1)
         proto_out = os.fdopen(proto_fd, "wb")
     except Exception:
         proto_out = None
+    emit_lock = threading.Lock()
 
     def emit(obj):
         line = json.dumps(obj, ensure_ascii=False) + "\n"
-        if proto_out is not None:
-            try:
-                proto_out.write(line.encode("utf-8"))
-                proto_out.flush()
-            except Exception:
-                pass
-        elif _emit is not None:
-            try:
-                _emit(obj)
-            except Exception:
-                pass
+        with emit_lock:
+            if proto_out is not None:
+                try:
+                    proto_out.write(line.encode("utf-8"))
+                    proto_out.flush()
+                except Exception:
+                    pass
+            elif _emit is not None:
+                try:
+                    _emit(obj)
+                except Exception:
+                    pass
 
     global _emit
     _emit = emit
@@ -97,13 +122,15 @@ def _worker_main():
             emit({"type": "fatal", "msg": "mpv unavailable"})
             return 1
         player = mpv_backend.MpvPlayer()
-        try:
-            player.prewarm()
-        except Exception as e:
-            emit({"type": "fatal", "msg": f"prewarm failed: {e}"})
-            return 1
+        # 不在这里提前创建 mpv 实例：此时还没收到主进程的 set_hwnd，
+        # 无 wid 创建的实例会弹出一个独立的「No file - mpv」窗口。
+        # 收到 set_hwnd 后再 prewarm（或首次 play 时按已绑定的 wid 创建）。
         player.on_ended = lambda: emit({"type": "ended"})
         player.on_playing = lambda: emit({"type": "playing"})
+        # 提示音专用播放器：独立 mpv 实例（无窗口、无事件线程、播完即关文件），
+        # 不与主播放器抢媒体，避免「对话刚播完 → loadfile 提示音」时 libmpv 崩溃
+        sfx_player = mpv_backend.MpvPlayer(
+            vo_override="null", keep_object_ref=True, keep_open="no")
         emit({"type": "ready"})
     except Exception as e:
         emit({"type": "fatal", "msg": f"init failed: {e}"})
@@ -119,17 +146,33 @@ def _worker_main():
             continue
         t = cmd.get("cmd")
         cid = cmd.get("id")
+        if os.environ.get("SOLOTALK_MPV_DEBUG"):
+            try:
+                print(f"[WORKER] cmd={t} {cmd}", flush=True)
+            except Exception:
+                pass
         try:
             if t == "play":
                 player.set_volume(int(cmd.get("volume", 100)))
                 ok = player.play(cmd.get("path", ""))
                 emit({"type": "play_result", "ok": bool(ok), "id": cid})
+            elif t == "play_sfx":
+                sfx_player.set_volume(int(cmd.get("volume", 100)))
+                ok = sfx_player.play(cmd.get("path", ""))
+                emit({"type": "play_result", "ok": bool(ok), "id": cid})
+            elif t == "stop_sfx":
+                sfx_player.stop()
             elif t == "stop":
                 player.stop()
             elif t == "set_volume":
                 player.set_volume(int(cmd.get("value", 100)))
             elif t == "set_hwnd":
                 player.set_hwnd(int(cmd.get("hwnd") or 0))
+                try:
+                    # 拿到嵌入句柄后再创建 mpv 实例，避免在桌面上弹出独立的 mpv 窗口
+                    player.prewarm()
+                except Exception as e:
+                    emit({"type": "error", "msg": f"prewarm failed: {e}", "id": cid})
             elif t == "seek":
                 try:
                     player.seek(float(cmd.get("pos", 0)))
@@ -169,6 +212,7 @@ def _worker_main():
                 emit({"type": "duration", "value": dur, "id": cid})
             elif t == "quit":
                 player.release()
+                sfx_player.release()
                 emit({"type": "bye"})
                 break
         except Exception as e:
@@ -215,18 +259,30 @@ class MpvProcess:
         with self._lock:
             if self._p is not None and self._p.poll() is None:
                 return True
+            self._drop_worker()
             env = os.environ.copy()
             env["SOLOTALK_MPV_WORKER"] = "1"
             env["PYTHONUNBUFFERED"] = "1"
+            log_path = os.path.join(tempfile.gettempdir(), "solotalk_mpv_worker.log")
+            try:
+                log_file = open(log_path, "a", encoding="utf-8", errors="replace")
+            except Exception:
+                log_file = subprocess.DEVNULL
             try:
                 self._p = subprocess.Popen(
                     _worker_cmd(),
-                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log_file,
                     env=env, text=True, encoding="utf-8", errors="replace", bufsize=1)
             except Exception as e:
                 print(f"[MPV-PROC] 子进程启动失败: {e}")
                 self._p = None
                 return False
+            finally:
+                try:
+                    if log_file is not subprocess.DEVNULL:
+                        log_file.close()
+                except Exception:
+                    pass
             self._ready.clear()
             self._fatal = None
             t = threading.Thread(target=self._read_loop, args=(self._p,), daemon=True)
@@ -237,7 +293,45 @@ class MpvProcess:
             if self._fatal:
                 print(f"[MPV-PROC] 子进程初始化失败: {self._fatal}")
                 return False
+            # 子进程重启后要重新把 Qt 视频窗口句柄交给它，否则新实例会弹出独立 mpv 窗口
+            if self._hwnd:
+                self._write_raw({"cmd": "set_hwnd", "hwnd": int(self._hwnd)})
             return True
+
+    def _drop_worker(self):
+        """丢弃子进程句柄并关闭管道，避免继续往失效管道写命令。"""
+        p, self._p = self._p, None
+        if p is None:
+            return
+        try:
+            rc = p.poll()
+            if rc is not None:
+                print(f"[MPV-PROC] 子进程已退出，退出码={rc}")
+        except Exception:
+            pass
+        try:
+            if p.stdin is not None:
+                p.stdin.close()
+        except Exception:
+            pass
+        try:
+            if p.poll() is None:
+                p.kill()
+        except Exception:
+            pass
+
+    def _write_raw(self, obj):
+        """向子进程写一条 JSON 命令；失败返回 False。"""
+        p = self._p
+        if p is None or p.stdin is None:
+            return False
+        try:
+            p.stdin.write(json.dumps(obj, ensure_ascii=False) + "\n")
+            p.stdin.flush()
+            return True
+        except Exception as e:
+            print(f"[MPV-PROC] 写入命令失败: {e}")
+            return False
 
     def _read_loop(self, p):
         try:
@@ -293,17 +387,15 @@ class MpvProcess:
     # ----- 命令 -----
     def _send(self, obj):
         with self._lock:
-            if not self.is_alive():
-                if not self.prewarm():
-                    return False
-            try:
-                self._p.stdin.write(json.dumps(obj, ensure_ascii=False) + "\n")
-                self._p.stdin.flush()
-                return True
-            except Exception as e:
-                print(f"[MPV-PROC] 写入命令失败: {e}")
-                self._p = None
-                return False
+            for _ in range(2):
+                if not self.is_alive():
+                    if not self.prewarm():
+                        return False
+                if self._write_raw(obj):
+                    return True
+                # 写入失败（子进程已退出）：丢弃旧进程，重启后重试一次
+                self._drop_worker()
+            return False
 
     def _send_wait(self, obj, timeout=3.0):
         with self._lock:
@@ -324,6 +416,14 @@ class MpvProcess:
     def play(self, path, volume=100):
         ev = self._send_wait({"cmd": "play", "path": path, "volume": volume})
         return bool(ev and ev.get("ok"))
+
+    def play_sfx(self, path, volume=100):
+        """播放短音效/提示音（独立 mpv 实例，不影响主播放器）。"""
+        ev = self._send_wait({"cmd": "play_sfx", "path": path, "volume": volume})
+        return bool(ev and ev.get("ok"))
+
+    def stop_sfx(self):
+        return self._send({"cmd": "stop_sfx"})
 
     def stop(self):
         return self._send({"cmd": "stop"})
@@ -382,7 +482,7 @@ class MpvProcess:
                     p.kill()
                 except Exception:
                     pass
-        self._p = None
+        self._drop_worker()
 
 
 _MPV_PROC = None

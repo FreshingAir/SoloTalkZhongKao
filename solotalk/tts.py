@@ -70,9 +70,24 @@ _SPEAKER_RE = re.compile(r'^\s*([WMwm])\s*[:：]\s*')
 
 # 朗读音频缓存：同一文本（含分角色信息）只合成一次。文件长期保留，
 # 下次练习同一题目可直接复用（跳过、返回主页都不会删除），按“最近使用”限量清理。
-_CACHE_PREFIX = "cache_v2_"
+# v3：合成改为先写临时文件再原子改名，避免旧版并发/中断留下的半截缓存被当成完整音频播放。
+_CACHE_PREFIX = "cache_v3_"
 _CACHE_MAX_FILES = 200
 _CACHE_MAX_AGE = 30 * 24 * 3600
+
+# 同一缓存键的合成串行化：预加载线程和播放线程可能同时需要同一段文本，
+# 后到的线程必须等前一个线程写完完整文件，而不是读到半截文件就播放
+_CACHE_LOCKS = {}
+_CACHE_LOCKS_GUARD = threading.Lock()
+
+
+def _cache_lock(key):
+    with _CACHE_LOCKS_GUARD:
+        lk = _CACHE_LOCKS.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            _CACHE_LOCKS[key] = lk
+        return lk
 
 
 def detect_language(text):
@@ -227,7 +242,7 @@ def _prune_cache():
     try:
         entries = []
         for name in os.listdir(TTS_EDGE_DIR):
-            if not name.startswith(_CACHE_PREFIX) or not name.endswith(".mp3"):
+            if not name.startswith("cache_v") or not name.endswith(".mp3"):
                 continue
             path = os.path.join(TTS_EDGE_DIR, name)
             try:
@@ -260,47 +275,62 @@ def tts_generate_audio(text, out_path, dialogue=True):
         return False
 
     key = _cache_key(text, dialogue)
-    if _load_cache(key, out_path):
-        return True
+    cache_path = _cache_path(key)
+    with _cache_lock(key):
+        # 1) 缓存已完整生成：直接复用（out_path 与缓存路径相同时无需拷贝）
+        if os.path.isfile(cache_path) and os.path.getsize(cache_path) > 0:
+            try:
+                if os.path.abspath(cache_path) != os.path.abspath(out_path):
+                    shutil.copyfile(cache_path, out_path)
+                _touch(cache_path)
+                return True
+            except Exception:
+                pass
 
-    part_files = []
-    try:
-        import asyncio
+        # 2) 合成到临时文件，成功后原子替换到缓存路径，避免并发读到半截文件
+        tmp_out = "%s.tmp%d.mp3" % (cache_path, threading.get_ident())
+        part_files = []
+        try:
+            import asyncio
 
-        async def _gen_one(chunk, voice, path):
-            com = _edge_tts.Communicate(chunk, voice=voice)
-            await asyncio.wait_for(com.save(path), timeout=TTS_TIMEOUT)
+            async def _gen_one(chunk, voice, path):
+                com = _edge_tts.Communicate(chunk, voice=voice)
+                await asyncio.wait_for(com.save(path), timeout=TTS_TIMEOUT)
 
-        if len(plan) == 1:
-            lang, gender, chunk = plan[0]
-            asyncio.run(_gen_one(chunk, _edge_voice(lang, gender), out_path))
-        else:
-            async def _gen_all():
-                for idx, (lang, gender, chunk) in enumerate(plan):
-                    tmp = "%s.part%d.mp3" % (out_path, idx)
-                    await _gen_one(chunk, _edge_voice(lang, gender), tmp)
-                    part_files.append(tmp)
+            if len(plan) == 1:
+                lang, gender, chunk = plan[0]
+                asyncio.run(_gen_one(chunk, _edge_voice(lang, gender), tmp_out))
+            else:
+                async def _gen_all():
+                    for idx, (lang, gender, chunk) in enumerate(plan):
+                        tmp = "%s.part%d.mp3" % (tmp_out, idx)
+                        await _gen_one(chunk, _edge_voice(lang, gender), tmp)
+                        part_files.append(tmp)
 
-            asyncio.run(_gen_all())
-            # edge-tts 输出参数一致，按帧拼接即可连续播放
-            with open(out_path, "wb") as out:
-                for tmp in part_files:
-                    with open(tmp, "rb") as f:
-                        out.write(f.read())
+                asyncio.run(_gen_all())
+                # edge-tts 输出参数一致，按帧拼接即可连续播放
+                with open(tmp_out, "wb") as out:
+                    for tmp in part_files:
+                        with open(tmp, "rb") as f:
+                            out.write(f.read())
 
-        if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
-            _save_cache(key, out_path)
-            _prune_cache()
-            return True
-        _safe_remove(out_path)
-        return False
-    except Exception as e:
-        print(f"edge-tts 失败，回退系统语音: {e}")
-        _safe_remove(out_path)
-        return False
-    finally:
-        for tmp in part_files:
-            _safe_remove(tmp)
+            if os.path.exists(tmp_out) and os.path.getsize(tmp_out) > 0:
+                os.makedirs(TTS_EDGE_DIR, exist_ok=True)
+                os.replace(tmp_out, cache_path)
+                if os.path.abspath(cache_path) != os.path.abspath(out_path):
+                    shutil.copyfile(cache_path, out_path)
+                _prune_cache()
+                return True
+            _safe_remove(tmp_out)
+            return False
+        except Exception as e:
+            print(f"edge-tts 失败，回退系统语音: {e}")
+            _safe_remove(tmp_out)
+            return False
+        finally:
+            _safe_remove(tmp_out)
+            for tmp in part_files:
+                _safe_remove(tmp)
 
 
 def split_sentences(text):
@@ -341,7 +371,15 @@ def speak_blocking(text, stop_event=None, dialogue=True):
 
     engine = None
     finished = threading.Event()
+    com_inited = False
     try:
+        # 该函数在后台线程里调用 pyttsx3/SAPI COM 组件，必须先为本线程初始化 COM
+        try:
+            import comtypes
+            comtypes.CoInitialize()
+            com_inited = True
+        except Exception:
+            pass
         engine = pyttsx3.init()
         engine.setProperty('rate', 140)
         engine.setProperty('volume', 1.0)
@@ -382,5 +420,11 @@ def speak_blocking(text, stop_event=None, dialogue=True):
             try:
                 engine.stop()
                 del engine
+            except Exception:
+                pass
+        if com_inited:
+            try:
+                import comtypes
+                comtypes.CoUninitialize()
             except Exception:
                 pass

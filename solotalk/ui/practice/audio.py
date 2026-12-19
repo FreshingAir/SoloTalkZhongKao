@@ -6,6 +6,7 @@ mpv 可播视频/音频，也支持 Part A 的视频嵌入与原文回放。
 """
 
 import os
+import time
 import threading
 
 from PyQt5.QtCore import QTimer
@@ -14,6 +15,85 @@ from ...paths import resolve_resource_file
 from ...tts import (EDGE_TTS_AVAILABLE, tts_cached_path,
                     speak_blocking, tts_generate_audio)
 from ..theme import ICON_WARN, notify
+
+
+def _local_audio_duration_ms(path):
+    """本地快速解析音频时长（毫秒），不依赖播放器，避免主线程阻塞；失败返回 0。"""
+    try:
+        if (path or "").lower().endswith(".wav"):
+            import wave
+            with wave.open(path, "rb") as wf:
+                rate = wf.getframerate() or 0
+                if rate > 0:
+                    return int(round(wf.getnframes() * 1000.0 / rate))
+            return 0
+    except Exception:
+        pass
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except Exception:
+        return 0
+    n = len(data)
+    i = 0
+    # 跳过 ID3v2 标签
+    if n >= 10 and data[:3] == b"ID3":
+        size = (((data[6] & 0x7f) << 21) | ((data[7] & 0x7f) << 14) |
+                ((data[8] & 0x7f) << 7) | (data[9] & 0x7f))
+        i = 10 + size
+    sr_tab = {3: (44100, 48000, 32000, 0),
+              2: (22050, 24000, 16000, 0),
+              0: (11025, 12000, 8000, 0)}
+    total_ms = 0.0
+    frames = 0
+    while i + 4 <= n:
+        if data[i] != 0xFF or (data[i + 1] & 0xE0) != 0xE0:
+            i += 1
+            continue
+        b1, b2 = data[i + 1], data[i + 2]
+        ver = (b1 >> 3) & 3
+        layer = (b1 >> 1) & 3
+        br = (b2 >> 4) & 0xF
+        sr_i = (b2 >> 2) & 3
+        pad = (b2 >> 1) & 1
+        if ver == 1 or layer == 0 or br in (0, 15) or sr_i == 3:
+            i += 1
+            continue
+        sr = sr_tab[ver][sr_i]
+        if not sr:
+            i += 1
+            continue
+        if ver == 3:
+            if layer == 3:
+                kbps = (0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0)[br]
+            elif layer == 2:
+                kbps = (0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0)[br]
+            else:
+                kbps = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0)[br]
+        else:
+            if layer == 3:
+                kbps = (0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256, 0)[br]
+            else:
+                kbps = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0)[br]
+        if not kbps:
+            i += 1
+            continue
+        if layer == 3:          # Layer I
+            samples = 384
+            flen = (12 * kbps * 1000 // sr + pad) * 4
+        elif layer == 2:        # Layer II
+            samples = 1152
+            flen = 144 * kbps * 1000 // sr + pad
+        else:                   # Layer III
+            samples = 1152 if ver == 3 else 576
+            flen = (144 if ver == 3 else 72) * kbps * 1000 // sr + pad
+        if flen <= 0:
+            i += 1
+            continue
+        total_ms += samples * 1000.0 / sr
+        frames += 1
+        i += flen
+    return int(round(total_ms)) if frames else 0
 
 
 class AudioMixin:
@@ -140,7 +220,8 @@ class AudioMixin:
         提示音期间被跳过/上一步/重开时不会误触发已过期的回调。
         提示音期间「跳过」按钮置灰（避免在过场音上操作引发竞态）。
         """
-        self._cancel_beep_timer()
+        # 即将播放新提示音：只作废旧定时器，不打断主播放器
+        self._cancel_beep_timer(stop_sfx=False)
         self._beep_token += 1
         token = self._beep_token
 
@@ -162,7 +243,13 @@ class AudioMixin:
             if fired[0]:
                 return
             fired[0] = True
+            t = self._beep_timer
             self._beep_timer = None
+            if t is not None:
+                try:
+                    t.stop()
+                except Exception:
+                    pass
             self._beep_pending = False
             self._update_nav_buttons()
             _beep_cb(**kwargs)
@@ -171,16 +258,18 @@ class AudioMixin:
             self._beep_pending = True
             self._update_nav_buttons()
             try:
-                # 提示音直接走 mpv 子进程（与主播放器同一个隔离进程）：主进程不再碰 libmpv，
-                # 提示音 / 跳过 / 视频高频切换也不会把界面带崩
+                # 提示音走子进程里的独立音效实例：不影响主播放器，
+                # 避免「对话刚播完马上播提示音」时主播放器换文件导致崩溃、没声音
                 player = getattr(self, "player", None)
                 if player is not None:
-                    player.set_volume(100)
-                    player.play(resolved)
+                    if not player.play_sfx(resolved):
+                        print("[BEEP] 提示音播放失败，重试一次")
+                        player.play_sfx(resolved)
             except Exception:
                 pass
-            # 按提示音真实时长计时（探测结果按文件缓存），播完再触发回调
-            delay_ms = self._beep_duration_ms(resolved) + 120
+            # 按本地解析的文件时长计时（不阻塞主线程），加少量余量保证提示音完整播完
+            dur_ms = self._beep_duration_ms(resolved)
+            delay_ms = (dur_ms if dur_ms > 0 else 3000) + 250
             self._beep_timer = QTimer(self)
             self._beep_timer.setSingleShot(True)
             self._beep_timer.timeout.connect(fire_once)
@@ -188,8 +277,8 @@ class AudioMixin:
         else:
             _beep_cb(**kwargs)
 
-    def _cancel_beep_timer(self):
-        """作废正在等待的提示音定时器（不触发回调），并停掉短音效播放。"""
+    def _cancel_beep_timer(self, stop_sfx=True):
+        """作废正在等待的提示音定时器（不触发回调），并停掉提示音播放。"""
         if not getattr(self, "_beep_running", False):
             self._beep_token += 1
         t = getattr(self, "_beep_timer", None)
@@ -199,16 +288,17 @@ class AudioMixin:
             except Exception:
                 pass
             self._beep_timer = None
-        player = getattr(self, "player", None)
-        if player is not None:
-            try:
-                player.stop()
-            except Exception:
-                pass
+        if stop_sfx:
+            player = getattr(self, "player", None)
+            if player is not None:
+                try:
+                    player.stop_sfx()
+                except Exception:
+                    pass
         self._beep_pending = False
 
     def _beep_duration_ms(self, path):
-        """提示音时长（毫秒，带缓存）；探测失败按 800ms 兜底。"""
+        """提示音时长（毫秒，带缓存）；本地解析音频文件，失败返回 0。"""
         cache = getattr(self, "_beep_dur_cache", None)
         if cache is None:
             cache = {}
@@ -221,21 +311,7 @@ class AudioMixin:
         hit = cache.get(path)
         if hit and hit[0] == key:
             return hit[1]
-        ms = 800
-        # 提示音时长用子进程探测（主进程不加载 libmpv，Win7 上才不会再报 DLL 找不到）
-        try:
-            player = getattr(self, "player", None)
-            dur = None
-            if player is not None and hasattr(player, "probe_duration"):
-                dur = player.probe_duration(path)
-            if not dur:
-                from ...mpv_process import get_mpv_process
-                dur = get_mpv_process().probe_duration(path)
-            dur = float(dur or 0)
-            if dur > 0:
-                ms = int(round(dur * 1000))
-        except Exception:
-            pass
+        ms = _local_audio_duration_ms(path)
         cache[path] = (key, ms)
         return ms
 
@@ -266,18 +342,25 @@ class AudioMixin:
             if cb:
                 QTimer.singleShot(0, cb)
             return
-        try:
-            self._audio_callback = on_end if on_end is not None else self._audio_callback
-            self._ensure_video_hwnd()
-            player.set_volume(100)
-            if not player.play(path):
-                raise RuntimeError("loadfile 失败")
-        except Exception as e:
-            print("播放失败：", e)
-            cb = self._audio_callback
-            self._audio_callback = None
-            if cb:
-                QTimer.singleShot(0, cb)
+        self._audio_callback = on_end if on_end is not None else self._audio_callback
+        # 子进程重启/瞬时失败时重试，避免 TTS 音频偶发被静默跳过
+        last_err = None
+        for attempt in range(3):
+            try:
+                self._ensure_video_hwnd()
+                player.set_volume(100)
+                if player.play(path):
+                    return
+                last_err = "loadfile 失败"
+            except Exception as e:
+                last_err = e
+            print(f"[MPV] 播放失败（第 {attempt + 1} 次），重试：{path} ({last_err})")
+            time.sleep(0.12 * (attempt + 1))
+        print(f"[MPV] 播放最终失败：{path} ({last_err})")
+        cb = self._audio_callback
+        self._audio_callback = None
+        if cb:
+            QTimer.singleShot(0, cb)
 
     # ---------- mpv 播放事件（由 mpv 事件线程经信号转回主线程） ----------
     def _ensure_video_hwnd(self):

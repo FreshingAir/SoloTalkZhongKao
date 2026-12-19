@@ -124,6 +124,7 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
         self._beep_token = 0
         self._beep_pending = False
         self._beep_running = False
+        self._beep_end_cb = None
         self._timer_callback = None
         self._teardown_done = False
         self._audio_frames = []
@@ -148,6 +149,8 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
         self._b_moments = []
         self._b_step = 0
         self._c_step = 0
+        self._secB_idx = 0
+        self._secB_stage = "intro"
 
         self.setup_ui()
         self.signal_update_display.connect(self._update_display)
@@ -694,6 +697,9 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
         if not self._prefetch_partA_can_start():
             self._set_prefetch_hint("第一部分（Part A）的朗读音频还在准备中，请稍候…")
             return
+        # 检测不到麦克风：弹窗提示并暂停流程，不进入练习
+        if not self._ensure_microphone():
+            return
         self.pkg = self.main.current_package
         self.scheme_key = str(self.pkg.meta.get("scheme", DEFAULT_SCHEME))
         self.scheme_label.setText(get_scheme(self.scheme_key)["name"])
@@ -732,7 +738,8 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
     def _mic_test(self):
         test_text = self._prepare_text + "\n\n请说话，录音10秒..."
         self.signal_update_display.emit("麦克风测试", test_text)
-        self._start_recording()
+        if not self._start_recording():
+            return
         self._set_timer(10, self._mic_test_playback)
 
     def _mic_test_playback(self):
@@ -888,8 +895,12 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
         try:
             if self._is_recording:
                 # 录音中「跳过」= 结束录音并进入下一步（保留已录内容）
-                self._stop_recording()
-                self._finalize_current_recording()
+                if self._current_phase == "partB" or (
+                        self._current_phase == "partC" and self._c_step == 6):
+                    self._finalize_current_recording()
+                else:
+                    # Part A 由下一步的结束步骤统一保存；Part C SecB 由 _finish_secB_q 保存
+                    self._stop_recording()
             self._clear_timer_ui()
             self._timer_callback = None
             self._cancel_tts()
@@ -909,7 +920,10 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
             elif self._current_phase == "partB":
                 self._next_partB_step()
             elif self._current_phase == "partC":
-                self._next_partC_step()
+                if self._c_step >= 7:
+                    self._skip_partC_secB()
+                else:
+                    self._next_partC_step()
         finally:
             self._navigating = False
 
@@ -937,7 +951,9 @@ class PracticePage(PartAMixin, PartBMixin, PartCMixin,
                     self._b_step -= 1
                     self._exec_partB_step()
             elif self._current_phase == "partC":
-                if self._c_step > 0:
+                if self._c_step >= 7:
+                    self._prev_partC_secB()
+                elif self._c_step > 0:
                     self._c_step -= 1
                     self._exec_partC_step()
         finally:

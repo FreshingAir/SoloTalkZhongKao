@@ -136,6 +136,12 @@ def main():
         return _mpv_fatal_dialog()
 
     window = MainWindow()  # noqa: F841  (持有引用，防止被回收)
+    # 软件打开时后台预缓存固定提示音（如 Part A 指令），练习时可直接命中缓存
+    try:
+        from solotalk.tts_prefetch import prefetch_prompt_audio
+        prefetch_prompt_audio()
+    except Exception as e:
+        print(f"[TTS-PREFETCH] 启动预缓存提示音失败: {e}")
     startup_pkg = package_from_argv(sys.argv)
     if startup_pkg:
         # 双击 .solo 文件关联：弹四选一（练习 / 模考 / 专项训练 / 编辑）

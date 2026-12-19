@@ -137,12 +137,24 @@ class MicTestDialog(QDialog):
     def _start(self):
         self._cleanup()
         self._frames = []
+        from .practice.recording import has_microphone
+        if not has_microphone():
+            self.lb_state.setText("未检测到麦克风，已暂停测试。")
+            FluentMessageDialog.warning(
+                self, "未检测到麦克风",
+                "软件检测不到可用的麦克风，已暂停麦克风测试。",
+                buttons=(("知道了", "primary", "ok"),))
+            return
         try:
             self._stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1,
                                           dtype="int16", callback=self._on_audio)
             self._stream.start()
         except Exception as e:
             self.lb_state.setText(f"无法打开录音设备：{e}")
+            FluentMessageDialog.warning(
+                self, "无法打开麦克风",
+                f"无法打开录音设备：{e}\n已暂停麦克风测试。",
+                buttons=(("知道了", "primary", "ok"),))
             return
         self._recording = True
         self._left = self.SECONDS

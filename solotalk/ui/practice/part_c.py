@@ -10,6 +10,8 @@ class PartCMixin:
     def _run_part_c(self):
         self._current_phase = "partC"
         self._c_step = 0
+        self._secB_idx = 0
+        self._secB_stage = "intro"
         self._exec_partC_step()
 
     def _exec_partC_step(self):
@@ -58,6 +60,8 @@ class PartCMixin:
             self._play_beep(lambda: self._begin_partC_record())
         elif s == 7:
             self._hide_mindmap()
+            self._secB_idx = 0
+            self._secB_stage = "intro"
             secB = self.pkg.partC_secB
             self.signal_update_display.emit(
                 "询问信息",
@@ -68,29 +72,38 @@ class PartCMixin:
         else:
             self._hide_mindmap()
             self._stop_recording()
-            self.session.partC_secA_recording = self._save_recording("PartC_Retelling")
+            path = self._save_recording("PartC_Retelling")
+            if path:
+                self.session.partC_secA_recording = path
             self.signal_finished.emit()
 
     def _begin_partC_record(self):
         """Part C 滴声结束后开始转述录音（60 秒）。"""
-        self._start_recording()
+        if not self._start_recording():
+            return
         self._set_timer(60, self._finish_retelling)
 
     def _begin_secB_q_record(self, idx):
         """Part C SecB 滴声结束后开始提问录音（8 秒）。"""
-        self._start_recording()
+        if not self._start_recording():
+            return
         self._set_timer(8, lambda: self._finish_secB_q(idx))
 
     def _finish_retelling(self):
         self._stop_recording()
-        self.session.partC_secA_recording = self._save_recording("PartC_Retelling")
+        path = self._save_recording("PartC_Retelling")
+        if path:
+            self.session.partC_secA_recording = path
         self._c_step = 7
         self._exec_partC_step()
 
     # ---------- SecB 逐题提问 ----------
     def _show_secB_prepare(self, idx):
+        self._secB_idx = idx
+        self._secB_stage = "prepare"
         questions = self.pkg.partC_secB.get("questions", [])
         if idx >= len(questions):
+            self._secB_stage = "done"
             self.signal_finished.emit()
             return
         q = questions[idx]
@@ -98,6 +111,8 @@ class PartCMixin:
         self._set_timer(15, lambda: self._record_secB_q(idx))
 
     def _record_secB_q(self, idx):
+        self._secB_idx = idx
+        self._secB_stage = "record"
         self.signal_update_display.emit(
             f"请提问 {idx + 1}",
             self.pkg.partC_secB["questions"][idx].get("cn_prompt", ""))
@@ -114,7 +129,32 @@ class PartCMixin:
         if nxt < len(self.pkg.partC_secB.get("questions", [])):
             self._show_secB_prepare(nxt)
         else:
+            self._secB_stage = "done"
             self.signal_finished.emit()
+
+    # ---------- SecB 跳过 / 上一步 ----------
+    def _skip_partC_secB(self):
+        """询问信息阶段点「跳过」：只推进当前提问，不提前结束整场考试。"""
+        stage = getattr(self, "_secB_stage", "")
+        idx = getattr(self, "_secB_idx", 0)
+        if stage == "intro":
+            self._show_secB_prepare(0)
+        elif stage == "prepare":
+            self._record_secB_q(idx)
+        else:
+            self._finish_secB_q(idx)
+
+    def _prev_partC_secB(self):
+        """询问信息阶段点「上一步」：回到当前/上一题的准备阶段。"""
+        stage = getattr(self, "_secB_stage", "")
+        idx = getattr(self, "_secB_idx", 0)
+        if stage == "record":
+            self._show_secB_prepare(idx)
+        elif idx > 0:
+            self._show_secB_prepare(idx - 1)
+        else:
+            self._c_step = 7
+            self._exec_partC_step()
 
     def _next_partC_step(self):
         self._c_step += 1

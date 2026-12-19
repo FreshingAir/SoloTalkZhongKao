@@ -86,9 +86,6 @@ class PartAMixin:
             self._set_timer(50)
         elif idx == 3:
             self.signal_update_display.emit("请开始模仿朗读", text)
-            if video:
-                # 朗读时叠加视频画面（静音播放，不干扰录音），滴声结束再开始录音
-                self._play_video(video, silent=True, show_window=True)
             self._play_beep(self._begin_partA_record)
         else:
             self._stop_video()
@@ -98,7 +95,12 @@ class PartAMixin:
 
     def _begin_partA_record(self):
         """Part A 滴声结束后开始录音（60 秒）。"""
-        self._start_recording()
+        video = self._partA_video_path()
+        if video:
+            # 滴声播完后再起视频（静音播放，不干扰录音），避免提示音与视频加载互相抢占
+            self._play_video(video, silent=True, show_window=True)
+        if not self._start_recording():
+            return
         self._set_timer(60)
 
     def _next_partA_step(self):

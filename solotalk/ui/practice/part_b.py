@@ -163,7 +163,8 @@ class PartBMixin:
         qs = self.pkg.partB_secA[seg].get("questions", [])[:2] if seg < len(self.pkg.partB_secA) else []
         qtext = self._format_secA_q(qs[q]) if q < len(qs) else ""
         self.signal_update_display.emit("请回答", qtext)
-        self._start_recording()
+        if not self._start_recording():
+            return
         self._set_timer(8, lambda: self._finish_secA_answer(seg, q))
 
     def _finish_secA_answer(self, seg, q):
@@ -180,7 +181,8 @@ class PartBMixin:
         qs = self.pkg.partB_secB.get("questions", [])
         qtext = qs[q].get("question_text", "") if q < len(qs) else ""
         self.signal_update_display.emit("请回答", qtext)
-        self._start_recording()
+        if not self._start_recording():
+            return
         self._set_timer(8, lambda: self._finish_secB_answer(q))
 
     def _finish_secB_answer(self, q):

@@ -10,9 +10,18 @@
   已准备好」以及整体进度。
 """
 
+import os
 import threading
 
 from . import tts
+
+# 固定提示音（与练习页朗读时的文本、缓存键完全一致）：软件启动时后台预缓存
+FIXED_PROMPTS = (
+    "听以下短文一遍，你有50秒钟的时间准备，然后模仿朗读。",
+    "听三段对话，每段播放两遍。各段播放前你有10秒钟的阅题时间。",
+    "你将听到一段介绍。请根据所听到的内容和提示，在60秒钟内转述内容，包含全部要点。",
+    "你希望了解更多信息，请根据以下提示提两个问题。每个问题有15秒钟的准备时间和8秒钟的提问时间。",
+)
 
 
 def _speakable_text(text, dialogue=True):
@@ -167,6 +176,25 @@ class TtsPrefetchTask:
                 self.on_done(self)
             except Exception as e:
                 print(f"[TTS-PREFETCH] on_done 回调异常: {e}")
+
+
+def prefetch_prompt_audio():
+    """软件启动时调用：后台预缓存固定提示音（已缓存的直接跳过）；返回 TtsPrefetchTask。"""
+    items = [{"name": f"prompt_{i}", "text": t, "dialogue": True}
+             for i, t in enumerate(FIXED_PROMPTS)]
+    pending = []
+    for it in items:
+        try:
+            p = tts.tts_cached_path(it["text"], True)
+            cached = bool(p) and os.path.isfile(p) and os.path.getsize(p) > 0
+        except Exception:
+            cached = False
+        if not cached:
+            pending.append(it)
+    if not pending:
+        return None
+    print(f"[TTS-PREFETCH] 启动预缓存提示音 {len(pending)} 段")
+    return TtsPrefetchTask(pending).start()
 
 
 def prefetch_package_tts(pkg, on_progress=None, on_done=None):

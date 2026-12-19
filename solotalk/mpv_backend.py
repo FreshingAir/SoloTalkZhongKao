@@ -210,12 +210,13 @@ class MpvPlayer:
     回调：on_ended（播完，跑在 mpv 事件线程 → 调用方须用信号转回主线程）
     """
 
-    def __init__(self, vo_override=None, keep_object_ref=False):
+    def __init__(self, vo_override=None, keep_object_ref=False, keep_open="always"):
         self._mpv = None
         self._wid = None
         self._applied_wid = None
         self._vo_override = vo_override
         self._keep_object_ref = keep_object_ref
+        self._keep_open = keep_open
         self._lk = threading.RLock()      # 所有 libmpv 句柄调用串行
         self.on_ended = None
         self.on_playing = None
@@ -230,10 +231,13 @@ class MpvPlayer:
             if self._mpv is not None or not MPV_AVAILABLE:
                 return self._mpv
             _vo = self._vo_override or os.environ.get("SOLOTALK_MPV_VO") or _default_vo()
+            # 没有绑定窗口句柄时不强制建窗口（否则会弹出独立的「No file - mpv」窗口）
+            _force_win = bool(self._wid) and os.environ.get(
+                "SOLOTALK_MPV_FORCEWIN", "").lower() not in ("0", "no", "false", "off")
             opts = dict(
                 vo=_vo,
                 hwdec="no",                 # 禁硬解（硬解是嵌入窗口卡死诱因）
-                keep_open="always",         # 播完不关文件：视频窗口只建一次
+                keep_open=self._keep_open,  # 主播放器播完不关文件：视频窗口只建一次
                 idle=True,
                 config=False,
                 input_default_bindings=False,
@@ -244,8 +248,7 @@ class MpvPlayer:
                 volume=100,
                 terminal="no",
                 really_quiet="yes",
-                force_window="no" if os.environ.get("SOLOTALK_MPV_FORCEWIN", "").lower()
-                in ("0", "no", "false", "off") else "yes",
+                force_window="yes" if _force_win else "no",
             )
             if self._wid and _vo != "null":
                 opts["wid"] = int(self._wid)

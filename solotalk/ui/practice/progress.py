@@ -131,6 +131,9 @@ class ProgressMixin:
 
     def _restore_progress(self, data):
         """按进度文件把考试状态机恢复到中断处。"""
+        # 检测不到麦克风：弹窗提示并暂停流程，不进入恢复
+        if not self._ensure_microphone():
+            return
         self.pkg = self.main.current_package
         self.scheme_key = str(self.pkg.meta.get("scheme", DEFAULT_SCHEME))
         self.session = PracticeSession(self.pkg.meta.get("name", "练习"))
