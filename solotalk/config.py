@@ -18,10 +18,10 @@ SCORE_SCHEMES = {
         "name": "30分制",
         "total": 30,
         "partA": {"count": 1, "per": 6.0},
-        "partB_secA": {"count": 6, "per": 1.0},
+        "partB_secA": {"count": 6, "per": 1.5},
         "partB_secB": {"count": 4, "per": 1.5},
-        "partC_secA": {"count": 1, "per": 8.0},
-        "partC_secB": {"count": 2, "per": 2.0},
+        "partC_secA": {"count": 1, "per": 6.0},
+        "partC_secB": {"count": 2, "per": 1.5},
     },
     "25": {
         "name": "25分制",
