@@ -251,5 +251,5 @@ solotalk/
 
 依赖方向自上而下单向流动，`ui` 之外的模块不依赖界面，可独立测试；`ui/practice` 中的 `PracticePage` 由若干职责单一的 Mixin 组合而成，便于按功能定位代码。
 
-打包无需改动：`build_nuitka.bat`、`build_pyinstaller.bat`、`installer.iss` 与 CI 仍以 `main.py` 为入口，会自动带上 `solotalk/` 包。
+打包无需改动：`build_pyinstaller.bat`、`installer.iss` 与 CI 仍以 `main.py` 为入口，会自动带上 `solotalk/` 包。
 

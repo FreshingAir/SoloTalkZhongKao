@@ -78,7 +78,8 @@ class PartAMixin:
                     self.pkg.partA_audio_source_type,
                     self.pkg.partA_tts_text,
                     self.pkg.partA_audio_path,
-                    self._next_partA_step)
+                    self._next_partA_step,
+                    tts_audio_path=getattr(self.pkg, "partA_tts_audio_path", None))
         elif idx == 2:
             # 准备阶段起展示原文，便于对照短文准备朗读（倒计时胶囊 + 文本）
             self.signal_update_display.emit("请准备朗读", text)

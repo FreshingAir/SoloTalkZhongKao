@@ -194,12 +194,19 @@ class AudioMixin:
         self._start_tts(text, self.signal_tts_next)
 
     def _play_audio_by_source(self, source_type, tts_text, audio_path, callback,
-                              dialogue=True):
+                              dialogue=True, tts_audio_path=None):
         """按题目包的音频来源（tts / audio）播放，结束后调用 callback。
 
         dialogue=True 时，TTS 文本里以 "W:" / "M:" 开头的行分别用女声 / 男声朗读。
+        tts_audio_path 是保存题目包时内嵌的 TTS 朗读音频：存在时直接播放，
+        无需再次合成；不存在（旧题目包 / 合成失败）时才走实时 TTS。
         """
         if source_type == "tts":
+            if tts_audio_path and os.path.isfile(tts_audio_path) \
+                    and os.path.getsize(tts_audio_path) > 0:
+                self._audio_callback = callback
+                self._play_file(tts_audio_path)
+                return
             self._set_tts_callback(callback)
             self._start_tts(tts_text, self.signal_tts_next, dialogue=dialogue)
         else:

@@ -23,6 +23,8 @@ class SoloPackage:
         self.partA_audio_source_type = "tts"
         self.partA_tts_text = ""
         self.partA_audio_path = None
+        # 保存题目包时内嵌的 TTS 朗读音频（与上传音频 audio_path 分开存，互不混淆）
+        self.partA_tts_audio_path = None
         self.partA_hidden_text = ""
 
         # Part B Section A 听选信息（3 段，每段 2 题）
@@ -33,6 +35,7 @@ class SoloPackage:
             "audio_source_type": "tts",
             "tts_text": "",
             "audio_path": None,
+            "tts_audio_path": None,
             "questions": [],
         }
 
@@ -41,6 +44,7 @@ class SoloPackage:
             "audio_source_type": "tts",
             "tts_text": "",
             "audio_path": None,
+            "tts_audio_path": None,
             "key_points": "",
             "hidden_answer_points": "",
             "mindmap_image": None,
@@ -57,6 +61,8 @@ class SoloPackage:
                 "audio_source_type": self.partA_audio_source_type,
                 "tts_text": self.partA_tts_text,
                 "audio": os.path.basename(self.partA_audio_path) if self.partA_audio_path else None,
+                "tts_audio": os.path.basename(self.partA_tts_audio_path)
+                             if self.partA_tts_audio_path else None,
                 "hidden_text": self.partA_hidden_text,
             },
             "partB_secA": [
@@ -64,6 +70,8 @@ class SoloPackage:
                     "audio_source_type": seg.get("audio_source_type"),
                     "tts_text": seg.get("tts_text"),
                     "audio": os.path.basename(seg.get("audio_path")) if seg.get("audio_path") else None,
+                    "tts_audio": os.path.basename(seg.get("tts_audio_path"))
+                                 if seg.get("tts_audio_path") else None,
                     "questions": seg.get("questions", []),
                 } for seg in self.partB_secA
             ],
@@ -71,12 +79,16 @@ class SoloPackage:
                 "audio_source_type": self.partB_secB.get("audio_source_type"),
                 "tts_text": self.partB_secB.get("tts_text"),
                 "audio": os.path.basename(self.partB_secB.get("audio_path")) if self.partB_secB.get("audio_path") else None,
+                "tts_audio": os.path.basename(self.partB_secB.get("tts_audio_path"))
+                             if self.partB_secB.get("tts_audio_path") else None,
                 "questions": self.partB_secB.get("questions", []),
             },
             "partC_secA": {
                 "audio_source_type": self.partC_secA.get("audio_source_type"),
                 "tts_text": self.partC_secA.get("tts_text"),
                 "audio": os.path.basename(self.partC_secA.get("audio_path")) if self.partC_secA.get("audio_path") else None,
+                "tts_audio": os.path.basename(self.partC_secA.get("tts_audio_path"))
+                             if self.partC_secA.get("tts_audio_path") else None,
                 "key_points": self.partC_secA.get("key_points"),
                 "hidden_answer_points": self.partC_secA.get("hidden_answer_points"),
                 "mindmap_image": os.path.basename(self.partC_secA.get("mindmap_image"))
@@ -100,6 +112,8 @@ class SoloPackage:
             self.partA_audio_path = os.path.join(base_dir, pa["audio"])
         else:
             self.partA_audio_path = None
+        self.partA_tts_audio_path = (os.path.join(base_dir, pa["tts_audio"])
+                                     if pa.get("tts_audio") and base_dir else None)
 
         self.partB_secA = []
         for seg in data.get("partB_secA", []):
@@ -107,6 +121,8 @@ class SoloPackage:
                 "audio_source_type": seg.get("audio_source_type", "tts"),
                 "tts_text": seg.get("tts_text", ""),
                 "audio_path": os.path.join(base_dir, seg["audio"]) if seg.get("audio") and base_dir else None,
+                "tts_audio_path": os.path.join(base_dir, seg["tts_audio"])
+                                  if seg.get("tts_audio") and base_dir else None,
                 "questions": seg.get("questions", []),
             })
 
@@ -115,6 +131,8 @@ class SoloPackage:
             "audio_source_type": sb.get("audio_source_type", "tts"),
             "tts_text": sb.get("tts_text", ""),
             "audio_path": os.path.join(base_dir, sb["audio"]) if sb.get("audio") and base_dir else None,
+            "tts_audio_path": os.path.join(base_dir, sb["tts_audio"])
+                              if sb.get("tts_audio") and base_dir else None,
             "questions": sb.get("questions", []),
         }
 
@@ -123,6 +141,8 @@ class SoloPackage:
             "audio_source_type": pcA.get("audio_source_type", "tts"),
             "tts_text": pcA.get("tts_text", ""),
             "audio_path": os.path.join(base_dir, pcA["audio"]) if pcA.get("audio") and base_dir else None,
+            "tts_audio_path": os.path.join(base_dir, pcA["tts_audio"])
+                              if pcA.get("tts_audio") and base_dir else None,
             "key_points": pcA.get("key_points", ""),
             "hidden_answer_points": pcA.get("hidden_answer_points", ""),
             "mindmap_image": os.path.join(base_dir, pcA["mindmap_image"])
@@ -140,6 +160,7 @@ class SoloPackage:
             self.partA_audio_source_type = "tts"
             self.partA_tts_text = ""
             self.partA_audio_path = None
+            self.partA_tts_audio_path = None
             self.partA_hidden_text = ""
         if "B" not in parts:
             self.partB_secA = []
@@ -147,6 +168,7 @@ class SoloPackage:
                 "audio_source_type": "tts",
                 "tts_text": "",
                 "audio_path": None,
+                "tts_audio_path": None,
                 "questions": [],
             }
         if "C" not in parts:
@@ -154,6 +176,7 @@ class SoloPackage:
                 "audio_source_type": "tts",
                 "tts_text": "",
                 "audio_path": None,
+                "tts_audio_path": None,
                 "key_points": "",
                 "hidden_answer_points": "",
                 "mindmap_image": None,

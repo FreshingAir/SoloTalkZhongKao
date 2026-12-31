@@ -144,12 +144,17 @@ class PartBSecAEditor(QWidget):
         self.segment_widgets[seg_idx]["audio_lbl"].setText("未选择音频")
 
     def save_to_pkg(self):
+        old_segs = self.pkg.partB_secA or []
         self.pkg.partB_secA = []
         for seg_idx, w in enumerate(self.segment_widgets):
+            # 保留该段已有的随包 TTS 音频路径，具体音频在保存题目包时统一准备
+            tts_audio_path = (old_segs[seg_idx].get("tts_audio_path")
+                              if seg_idx < len(old_segs) else None)
             seg = {
                 "audio_source_type": w["src_combo"].currentData() or "tts",
                 "tts_text": w["tts_edit"].toPlainText(),
                 "audio_path": self.segment_audio_paths[seg_idx],
+                "tts_audio_path": tts_audio_path,
                 "questions": [],
             }
             for qw in w["q_widgets"]:
@@ -164,6 +169,7 @@ class PartBSecAEditor(QWidget):
         while len(self.pkg.partB_secA) < 3:
             self.pkg.partB_secA.append({
                 "audio_source_type": "tts", "tts_text": "", "audio_path": None,
+                "tts_audio_path": None,
                 "questions": [{"question_text": "", "options": ["", "", ""],
                                "correct_option_text": ""} for _ in range(2)]
             })

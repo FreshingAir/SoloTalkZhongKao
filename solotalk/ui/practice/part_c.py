@@ -39,7 +39,8 @@ class PartCMixin:
             self._show_mindmap()
             self._play_audio_by_source(
                 secA.get("audio_source_type"), secA.get("tts_text"),
-                secA.get("audio_path"), self._next_partC_step)
+                secA.get("audio_path"), self._next_partC_step,
+                tts_audio_path=secA.get("tts_audio_path"))
         elif s == 3:
             self._show_mindmap()
             self._set_timer(1)
@@ -49,7 +50,8 @@ class PartCMixin:
             self._show_mindmap()
             self._play_audio_by_source(
                 secA.get("audio_source_type"), secA.get("tts_text"),
-                secA.get("audio_path"), self._next_partC_step)
+                secA.get("audio_path"), self._next_partC_step,
+                tts_audio_path=secA.get("tts_audio_path"))
         elif s == 5:
             self.signal_update_display.emit("准备转述", self.pkg.partC_secA["key_points"])
             self._show_mindmap()

@@ -192,6 +192,15 @@ def _cache_path(key):
     return os.path.join(TTS_EDGE_DIR, _CACHE_PREFIX + key + ".mp3")
 
 
+def tts_audio_key(text, dialogue=True):
+    """该文本（含分角色设定）对应朗读音频的内容标识（sha1 十六进制）。
+
+    保存题目包时用 ``tts_<标识>.mp3`` 命名内嵌音频，重新打开时据此判断
+    包内音频是否与当前文本匹配（文本改过就绝不沿用旧音频）。
+    """
+    return _cache_key(text, dialogue)
+
+
 def tts_cached_path(text, dialogue=True):
     """返回该文本对应的朗读音频路径：文件已存在即为合成过，可直接播放。
 

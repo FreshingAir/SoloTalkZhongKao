@@ -111,7 +111,8 @@ class PartBMixin:
             # 听选信息为双角色对话：W: 行女声、M: 行男声
             self._play_audio_by_source(
                 seg.get("audio_source_type"), seg.get("tts_text"),
-                seg.get("audio_path"), self._next_partB_step, dialogue=True)
+                seg.get("audio_path"), self._next_partB_step, dialogue=True,
+                tts_audio_path=seg.get("tts_audio_path"))
 
         elif t == "secA_gap":
             self._set_timer(1)
@@ -121,7 +122,8 @@ class PartBMixin:
             self.signal_update_display.emit(m["main"], self._format_secA_questions(seg))
             self._play_audio_by_source(
                 seg.get("audio_source_type"), seg.get("tts_text"),
-                seg.get("audio_path"), self._next_partB_step, dialogue=True)
+                seg.get("audio_path"), self._next_partB_step, dialogue=True,
+                tts_audio_path=seg.get("tts_audio_path"))
 
         elif t == "secA_q":
             self.signal_update_display.emit(m["main"], m["sub"])
@@ -141,7 +143,8 @@ class PartBMixin:
             self.signal_update_display.emit(m["main"], self._format_secB_questions(secB))
             self._play_audio_by_source(
                 secB.get("audio_source_type"), secB.get("tts_text"),
-                secB.get("audio_path"), self._next_partB_step)
+                secB.get("audio_path"), self._next_partB_step,
+                tts_audio_path=secB.get("tts_audio_path"))
 
         elif t == "secB_gap":
             self._set_timer(1)
@@ -151,7 +154,8 @@ class PartBMixin:
             self.signal_update_display.emit(m["main"], self._format_secB_questions(secB))
             self._play_audio_by_source(
                 secB.get("audio_source_type"), secB.get("tts_text"),
-                secB.get("audio_path"), self._next_partB_step)
+                secB.get("audio_path"), self._next_partB_step,
+                tts_audio_path=secB.get("tts_audio_path"))
 
         elif t == "secB_q":
             q = self.pkg.partB_secB["questions"][m["q"]]

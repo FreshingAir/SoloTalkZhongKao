@@ -3,6 +3,7 @@
 
 import os
 import json
+import shutil
 import zipfile
 import tempfile
 
@@ -12,6 +13,10 @@ from PyQt5.QtGui import *
 
 from ...config import DEFAULT_SCHEME, SCORE_SCHEMES
 from ...models import SoloPackage
+from ...tts_prefetch import (TtsPrefetchTask, finalize_package_tts,
+                             package_tts_audio_paths, package_tts_slots,
+                             pending_package_tts, set_package_tts_slot_path,
+                             tts_bundle_filename)
 from ..theme import (ACCENT_DEEP, BG_BOT, BG_TOP, BD, FluentSelect, ICON_EDITOR,
                      ICON_OK, ICON_WARN, SUB, TEXT, bind_font, notify, svg_pixmap)
 from .part_a import PartAEditor
@@ -20,10 +25,18 @@ from .part_c import PartCEditor
 
 
 class EditorPage(QWidget):
+    # 后台线程合成 TTS 时经信号把进度/完成转回主线程（QProgressDialog/QEventLoop 只能在主线程操作）
+    signal_tts_progress = pyqtSignal(int, int, int)
+    signal_tts_done = pyqtSignal()
+
     def __init__(self, main_window):
         super().__init__()
         self.main = main_window
         self.pkg = self.main.current_package
+        self._tts_dlg = None
+        self._tts_loop = None
+        self.signal_tts_progress.connect(self._on_tts_progress)
+        self.signal_tts_done.connect(self._on_tts_done)
         self.setup_ui()
 
     def setup_ui(self):
@@ -183,8 +196,10 @@ class EditorPage(QWidget):
                 notify(self, "打开失败", f"无法打开题目包：{e}", icon=ICON_WARN)
 
     def save_package(self):
-        """把界面内容写回 pkg 并打包（zip：data.json + 音频 + 思维导图）。
+        """把界面内容写回 pkg 并打包（zip：data.json + 音频 + 内嵌 TTS 音频 + 思维导图）。
 
+        TTS（电脑朗读）来源的题目在保存时自动把朗读音频打进题目包：已合成过的
+        直接复用本地缓存，缺的现场合成；之后练习时直接播放包内音频，无需再次生成。
         支持 .solo 与 .zip 两种后缀：未写后缀时按所选类型补全，默认 .solo。
         """
         path, selected = QFileDialog.getSaveFileName(
@@ -202,7 +217,30 @@ class EditorPage(QWidget):
         self.partA_widget.save_to_pkg()
         self.partB_widget.save_to_pkg()
         self.partC_widget.save_to_pkg()
+
+        tts_ok, tts_failed = 0, 0
+        stage_dir = None
         try:
+            # 1) 准备全部 TTS 朗读音频：缓存命中 / 复用已有随包音频，缺的后台合成
+            slots = package_tts_slots(self.pkg)
+            pending = pending_package_tts(slots)
+            if pending:
+                self._run_tts_generation(pending)
+            tts_ok, tts_failed = finalize_package_tts(self.pkg, slots)
+
+            # 2) 包内使用固定文件名 tts_<内容标识>.mp3；临时目录仅用于本次打包
+            if tts_ok > 0:
+                stage_dir = tempfile.mkdtemp(prefix="solotalk_pack_")
+                for slot in slots:
+                    src = slot.get("path")
+                    if not src or not os.path.isfile(src):
+                        continue
+                    staged = os.path.join(stage_dir, tts_bundle_filename(
+                        slot["text"], slot.get("dialogue", True)))
+                    shutil.copyfile(src, staged)
+                    set_package_tts_slot_path(self.pkg, slot["name"], staged)
+
+            # 3) 写入 zip
             with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as zf:
                 zf.writestr('data.json', json.dumps(self.pkg.to_dict(), indent=2, ensure_ascii=False))
 
@@ -217,11 +255,75 @@ class EditorPage(QWidget):
                     _add(seg.get("audio_path"), audio_files, seen)
                 _add(self.pkg.partB_secB.get("audio_path"), audio_files, seen)
                 _add(self.pkg.partC_secA.get("audio_path"), audio_files, seen)
+                for tp in package_tts_audio_paths(self.pkg):
+                    _add(tp, audio_files, seen)
                 for ap in audio_files:
                     zf.write(ap, os.path.basename(ap))
                 mm = self.pkg.partC_secA.get("mindmap_image")
                 if mm and os.path.exists(mm):
                     zf.write(mm, os.path.basename(mm))
-            notify(self, "保存成功", f"题目包已保存至：{path}", icon=ICON_OK)
+
+            extra = []
+            if tts_ok > 0:
+                extra.append(f"已内嵌 {tts_ok} 段朗读音频")
+            if tts_failed > 0:
+                extra.append(f"{tts_failed} 段朗读音频生成失败（可能是网络问题），"
+                             f"练习时会自动重新合成")
+            notify(self, "保存成功", f"题目包已保存至：{path}",
+                   informative="；".join(extra), icon=ICON_OK)
         except Exception as e:
             notify(self, "保存失败", str(e), icon=ICON_WARN)
+        finally:
+            if stage_dir:
+                shutil.rmtree(stage_dir, ignore_errors=True)
+
+    # ---------- 保存时生成 TTS 音频 ----------
+    def _on_tts_progress(self, done, total, ok):
+        dlg = self._tts_dlg
+        if dlg is None:
+            return
+        try:
+            total = max(1, int(total))
+            dlg.setMaximum(total)
+            dlg.setValue(max(0, min(int(done), total)))
+            dlg.setLabelText(f"正在生成朗读音频… ({max(0, min(int(done), total))}/{total})")
+        except Exception:
+            pass
+
+    def _on_tts_done(self):
+        loop = self._tts_loop
+        if loop is not None:
+            loop.quit()
+
+    def _run_tts_generation(self, items):
+        """弹出进度框，后台并行合成缺失的朗读音频，全部完成（成功或失败）后返回。"""
+        total = len(items)
+        if total <= 0:
+            return
+        dlg = QProgressDialog(f"正在生成朗读音频… (0/{total})", "", 0, total, self)
+        dlg.setWindowTitle("保存题目包")
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setCancelButton(None)
+        dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.setValue(0)
+        dlg.show()
+        loop = QEventLoop(self)
+        self._tts_dlg = dlg
+        self._tts_loop = loop
+        try:
+            task = TtsPrefetchTask(
+                items,
+                on_progress=lambda d, t, k: self.signal_tts_progress.emit(d, t, k),
+                on_done=lambda _t: self.signal_tts_done.emit())
+            task.start()
+            loop.exec_()
+        finally:
+            self._tts_dlg = None
+            self._tts_loop = None
+            try:
+                dlg.close()
+                dlg.deleteLater()
+            except Exception:
+                pass

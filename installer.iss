@@ -1,6 +1,6 @@
 ﻿; =====================================================================
 ;  SoloTalk Zhongkao - Inno Setup installer script
-;  Run after build_nuitka.bat produces build\main.dist
+;  Run after build_pyinstaller.bat produces build_pyi\SoloTalkZhongKao
 ;  Keep this ASCII-safe for the exe paths; Chinese display text only in
 ;  the [Setup]/AppName etc. values. File MUST be UTF-8 with BOM so Inno
 ;  renders Chinese correctly.
@@ -13,19 +13,10 @@
   #define MyAppExeName "SoloTalkZhongKao.exe"
 #endif
 
-; 应用目录可由构建方覆盖：优先取 /DSrcDir=<路径>（PyInstaller / CI 用），
-; 未指定时自动识别：有 build\main.dist（Nuitka）就用它，否则用 build_pyi\SoloTalkZhongKao（PyInstaller），
-; 都没有则报错提示先构建。
+; 应用目录可由构建方覆盖：优先取 /DSrcDir=<路径>（本地 build_pyinstaller.bat / CI 用），
+; 未指定时使用 build_pyi\SoloTalkZhongKao（PyInstaller 产物，最低支持 Windows 7）。
 #ifndef SrcDir
-  #if FileExists("build\main.dist\SoloTalkZhongKao.exe")
-    #define SrcDir "build\main.dist"
-  #elif FileExists("build_pyi_win7\SoloTalkZhongKao-Win7\SoloTalkZhongKao-Win7.exe")
-    #define SrcDir "build_pyi_win7\SoloTalkZhongKao-Win7"
-  #elif FileExists("build_pyi\SoloTalkZhongKao\SoloTalkZhongKao.exe")
-    #define SrcDir "build_pyi\SoloTalkZhongKao"
-  #else
-    #define SrcDir "build\main.dist"
-  #endif
+  #define SrcDir "build_pyi\SoloTalkZhongKao"
 #endif
 
 [Setup]
@@ -81,3 +72,379 @@ Root: HKA; Subkey: "Software\Classes\SoloTalk.SoloPackage\shell\open\command"; V
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "立即运行 {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// =====================================================================
+//  卸载选项：可勾选“同时删除用户数据与缓存文件”
+//
+//  用户数据（不可恢复）：{app}\recordings、{app}\history、solotalk_settings.json
+//  缓存/运行残留：{app}\updates、tts_cache、_solo_diag.log、运行期下载的模型组件目录、
+//                 %LOCALAPPDATA%\SoloTalk、%TEMP% 下的 solotalk_tts / solotalk_* / solo_mic_*
+//
+//  交互卸载：在 Inno 自带确认框之前弹出“卸载选项”对话框，复选框默认不勾选（安全默认）。
+//  静默卸载（/SILENT、/VERYSILENT）：不弹框，默认保留用户数据。
+// =====================================================================
+var
+  DeleteUserData: Boolean;
+  DataDeleteFailed: Boolean;
+  PersonalDataPresent: Boolean;
+
+// 计算文件或目录（递归）占用的字节数，不存在返回 0
+function PathSize(const Path: String): Int64;
+var
+  FindRec: TFindRec;
+  SearchPath: String;
+begin
+  Result := 0;
+  if DirExists(Path) then
+  begin
+    SearchPath := Path + '\*';
+    if not FindFirst(SearchPath, FindRec) then
+      Exit;
+    try
+      repeat
+        if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+        begin
+          if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+            Result := Result + PathSize(Path + '\' + FindRec.Name)
+          else
+            Result := Result + Int64(FindRec.SizeHigh) * 4294967296 + FindRec.SizeLow;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end
+  else if FileExists(Path) then
+  begin
+    if FindFirst(Path, FindRec) then
+    begin
+      Result := Int64(FindRec.SizeHigh) * 4294967296 + FindRec.SizeLow;
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+function FormatSize(B: Int64): String;
+begin
+  if B >= Int64(1024) * 1024 * 1024 then
+    Result := IntToStr(B div (Int64(1024) * 1024 * 1024)) + ' GB'
+  else if B >= Int64(1024) * 1024 then
+    Result := IntToStr(B div (Int64(1024) * 1024)) + ' MB'
+  else if B >= 1024 then
+    Result := IntToStr(B div 1024) + ' KB'
+  else
+    Result := IntToStr(B) + ' B';
+end;
+
+function GetTempDir: String;
+begin
+  Result := GetEnv('TEMP');
+  if Result = '' then
+    Result := GetEnv('TMP');
+end;
+
+function GetLocalAppDataDir: String;
+begin
+  Result := GetEnv('LOCALAPPDATA');
+  if Result = '' then
+    Result := ExpandConstant('{userprofile}') + '\AppData\Local';
+end;
+
+// %TEMP% 下是否有本程序留下的临时目录/音频缓存（solotalk_*、solo_mic_*.wav）
+function HasTempLeftover(const TempDir: String): Boolean;
+var
+  FindRec: TFindRec;
+begin
+  Result := False;
+  if TempDir = '' then
+    Exit;
+  if FindFirst(TempDir + '\solotalk_*', FindRec) then
+  begin
+    Result := True;
+    FindClose(FindRec);
+  end
+  else if FindFirst(TempDir + '\solo_mic_*.wav', FindRec) then
+  begin
+    Result := True;
+    FindClose(FindRec);
+  end;
+end;
+
+// 是否存在需要提示用户的个人数据/缓存（用于卸载完成后提示保留位置）
+function HasPersonalData: Boolean;
+var
+  AppDir, TempDir: String;
+begin
+  AppDir := ExpandConstant('{app}');
+  TempDir := GetTempDir;
+  Result := DirExists(AppDir + '\recordings')
+    or DirExists(AppDir + '\history')
+    or FileExists(AppDir + '\solotalk_settings.json')
+    or DirExists(AppDir + '\updates')
+    or DirExists(AppDir + '\tts_cache')
+    or FileExists(AppDir + '\_solo_diag.log')
+    or DirExists(GetLocalAppDataDir + '\SoloTalk')
+    or DirExists(TempDir + '\solotalk_tts')
+    or HasTempLeftover(TempDir);
+end;
+
+// 勾选“同时删除用户数据与缓存”时预计可释放的空间
+function GetDataSize: Int64;
+var
+  AppDir, TempDir: String;
+begin
+  AppDir := ExpandConstant('{app}');
+  TempDir := GetTempDir;
+  Result := PathSize(AppDir + '\recordings')
+    + PathSize(AppDir + '\history')
+    + PathSize(AppDir + '\solotalk_settings.json')
+    + PathSize(AppDir + '\updates')
+    + PathSize(AppDir + '\tts_cache')
+    + PathSize(AppDir + '\_solo_diag.log')
+    + PathSize(AppDir + '\bge-small-en-v1.5')
+    + PathSize(AppDir + '\mpv_dll')
+    + PathSize(AppDir + '\vosk-model-small-en-us-0.15')
+    + PathSize(GetLocalAppDataDir + '\SoloTalk')
+    + PathSize(TempDir + '\solotalk_tts');
+end;
+
+// 删除单个文件或整个目录；不存在视为成功
+function RemoveTarget(const Path: String): Boolean;
+begin
+  Result := True;
+  if DirExists(Path) then
+  begin
+    if not DelTree(Path, True, True, True) then
+      Result := False;
+  end
+  else if FileExists(Path) then
+  begin
+    if not DeleteFile(Path) then
+      Result := False;
+  end;
+  if (not Result) or DirExists(Path) or FileExists(Path) then
+  begin
+    if not Result then
+      Log('删除失败（可能被占用或无权限）: ' + Path)
+    else begin
+      // DelTree/DeleteFile 返回成功但仍有残留（例如只读文件），也记为失败
+      Result := False;
+      Log('删除不完整: ' + Path);
+    end;
+  end;
+end;
+
+// 按通配符清理 %TEMP% 下本程序的残留（目录递归删除，文件直接删除）
+procedure RemoveTempByPattern(const TempDir, Pattern: String);
+var
+  FindRec: TFindRec;
+  FullPath: String;
+begin
+  if TempDir = '' then
+    Exit;
+  if not FindFirst(TempDir + '\' + Pattern, FindRec) then
+    Exit;
+  try
+    repeat
+      if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+      begin
+        FullPath := TempDir + '\' + FindRec.Name;
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+        begin
+          if not DelTree(FullPath, True, True, True) then
+            DataDeleteFailed := True;
+        end
+        else if (not DeleteFile(FullPath)) and FileExists(FullPath) then
+          DataDeleteFailed := True;
+      end;
+    until not FindNext(FindRec);
+  finally
+    FindClose(FindRec);
+  end;
+end;
+
+procedure DeleteUserDataAndCache;
+var
+  AppDir, TempDir: String;
+begin
+  AppDir := ExpandConstant('{app}');
+  TempDir := GetTempDir;
+  Log('开始清理用户数据与缓存: ' + AppDir);
+
+  // ---- 用户数据 ----
+  if not RemoveTarget(AppDir + '\recordings') then DataDeleteFailed := True;
+  if not RemoveTarget(AppDir + '\history') then DataDeleteFailed := True;
+  if not RemoveTarget(AppDir + '\solotalk_settings.json') then DataDeleteFailed := True;
+
+  // ---- 缓存、日志、运行期下载的模型/播放组件 ----
+  if not RemoveTarget(AppDir + '\updates') then DataDeleteFailed := True;
+  if not RemoveTarget(AppDir + '\tts_cache') then DataDeleteFailed := True;
+  if not RemoveTarget(AppDir + '\_solo_diag.log') then DataDeleteFailed := True;
+  if not RemoveTarget(AppDir + '\bge-small-en-v1.5') then DataDeleteFailed := True;
+  if not RemoveTarget(AppDir + '\mpv_dll') then DataDeleteFailed := True;
+  if not RemoveTarget(AppDir + '\vosk-model-small-en-us-0.15') then DataDeleteFailed := True;
+
+  // 程序目录不可写时使用的模型缓存目录
+  if not RemoveTarget(GetLocalAppDataDir + '\SoloTalk') then DataDeleteFailed := True;
+
+  // 系统临时目录：朗读音频缓存、解压残留、麦克风测试录音、mpv 子进程日志
+  if not RemoveTarget(TempDir + '\solotalk_tts') then DataDeleteFailed := True;
+  RemoveTempByPattern(TempDir, 'solotalk_*');
+  RemoveTempByPattern(TempDir, 'solo_mic_*.wav');
+
+  // 早期版本回退写到用户主目录的诊断日志
+  if (GetEnv('USERPROFILE') <> '') and FileExists(GetEnv('USERPROFILE') + '\_solo_diag.log') then
+    DeleteFile(GetEnv('USERPROFILE') + '\_solo_diag.log');
+
+  // 数据清完后程序目录若已空，一并移除
+  if DirExists(AppDir) then
+    RemoveDir(AppDir);
+
+  if DataDeleteFailed then
+    Log('用户数据/缓存清理完成，但部分内容未能删除')
+  else
+    Log('用户数据/缓存已清理');
+end;
+
+function InitializeUninstall: Boolean;
+var
+  Form: TSetupForm;
+  TitleLabel, QuestionLabel, DetailLabel, HintLabel: TNewStaticText;
+  ChkDelete: TNewCheckBox;
+  OkButton, CancelButton: TNewButton;
+  TotalSize: Int64;
+  BtnWidth: Integer;
+begin
+  Result := True;
+  DeleteUserData := False;
+  DataDeleteFailed := False;
+  PersonalDataPresent := HasPersonalData;
+
+  // 静默卸载不弹框，默认保留用户数据
+  if UninstallSilent then
+    Exit;
+
+  TotalSize := GetDataSize;
+
+  // 注意：CreateCustomForm 的宽高按设计像素传入，内部会按系统 DPI / 字体自动缩放，
+  // 不能再套 ScaleX/ScaleY，否则会二次放大导致窗口留白过大。
+  Form := CreateCustomForm(500, 336, False, True);
+  try
+    Form.Caption := '卸载 {#MyAppName}';
+
+    TitleLabel := TNewStaticText.Create(Form);
+    TitleLabel.Parent := Form;
+    TitleLabel.Left := ScaleX(24);
+    TitleLabel.Top := ScaleY(18);
+    TitleLabel.Width := Form.ClientWidth - ScaleX(48);
+    TitleLabel.Height := ScaleY(26);
+    TitleLabel.AutoSize := False;
+    TitleLabel.Caption := '卸载选项';
+    TitleLabel.Font.Size := 12;
+    TitleLabel.Font.Style := [fsBold];
+
+    QuestionLabel := TNewStaticText.Create(Form);
+    QuestionLabel.Parent := Form;
+    QuestionLabel.Left := ScaleX(24);
+    QuestionLabel.Top := ScaleY(52);
+    QuestionLabel.Width := Form.ClientWidth - ScaleX(48);
+    QuestionLabel.Height := ScaleY(22);
+    QuestionLabel.AutoSize := False;
+    QuestionLabel.Caption := '卸载 {#MyAppName} 时，是否同时删除用户数据与缓存？';
+
+    ChkDelete := TNewCheckBox.Create(Form);
+    ChkDelete.Parent := Form;
+    ChkDelete.Left := ScaleX(24);
+    ChkDelete.Top := ScaleY(86);
+    ChkDelete.Width := Form.ClientWidth - ScaleX(48);
+    ChkDelete.Height := ScaleY(24);
+    ChkDelete.Checked := False;
+    if TotalSize > 0 then
+      ChkDelete.Caption := '同时删除用户数据与缓存文件（约 ' + FormatSize(TotalSize) + '）'
+    else
+      ChkDelete.Caption := '同时删除用户数据与缓存文件';
+
+    DetailLabel := TNewStaticText.Create(Form);
+    DetailLabel.Parent := Form;
+    DetailLabel.Left := ScaleX(46);
+    DetailLabel.Top := ScaleY(118);
+    DetailLabel.Width := Form.ClientWidth - ScaleX(70);
+    DetailLabel.Height := ScaleY(118);
+    DetailLabel.AutoSize := False;
+    DetailLabel.WordWrap := True;
+    DetailLabel.Caption :=
+      '勾选后将删除：' + #13#10 +
+      '· 历史记录与练习进度（history）' + #13#10 +
+      '· 练习/模考录音、思维导图副本（recordings）' + #13#10 +
+      '· 用户设置（solotalk_settings.json）' + #13#10 +
+      '· 更新安装包缓存（updates）与朗读音频缓存' + #13#10 +
+      '· 诊断日志，以及运行中下载的模型/播放组件缓存';
+
+    HintLabel := TNewStaticText.Create(Form);
+    HintLabel.Parent := Form;
+    HintLabel.Left := ScaleX(24);
+    HintLabel.Top := ScaleY(244);
+    HintLabel.Width := Form.ClientWidth - ScaleX(48);
+    HintLabel.Height := ScaleY(36);
+    HintLabel.AutoSize := False;
+    HintLabel.WordWrap := True;
+    HintLabel.Caption := '不勾选则只卸载程序，个人数据会保留，重新安装后可继续使用；' +
+      '勾选后删除的数据无法恢复。';
+
+    OkButton := TNewButton.Create(Form);
+    OkButton.Parent := Form;
+    OkButton.Caption := '继续卸载';
+    OkButton.Top := Form.ClientHeight - ScaleY(27 + 14);
+    OkButton.Height := ScaleY(27);
+    OkButton.ModalResult := mrOk;
+    OkButton.Default := True;
+
+    CancelButton := TNewButton.Create(Form);
+    CancelButton.Parent := Form;
+    CancelButton.Caption := '取消';
+    CancelButton.Top := Form.ClientHeight - ScaleY(27 + 14);
+    CancelButton.Height := ScaleY(27);
+    CancelButton.ModalResult := mrCancel;
+    CancelButton.Cancel := True;
+
+    BtnWidth := Form.CalculateButtonWidth([OkButton.Caption, CancelButton.Caption]);
+    OkButton.Width := BtnWidth;
+    CancelButton.Width := BtnWidth;
+    CancelButton.Left := Form.ClientWidth - ScaleX(24) - BtnWidth;
+    OkButton.Left := CancelButton.Left - ScaleX(8) - BtnWidth;
+
+    Form.ActiveControl := OkButton;
+
+    if Form.ShowModal() <> mrOk then
+      Result := False
+    else
+      DeleteUserData := ChkDelete.Checked;
+  finally
+    Form.Free;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  AppDir: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    if DeleteUserData then
+      DeleteUserDataAndCache;
+  end
+  else if CurUninstallStep = usDone then
+  begin
+    if UninstallSilent then
+      Exit;
+    AppDir := ExpandConstant('{app}');
+    if DataDeleteFailed then
+      MsgBox('部分用户数据或缓存未能删除（可能正被其他程序占用）。' + #13#10#13#10 +
+        '请手动检查并清理以下目录：' + #13#10 + AppDir,
+        mbError, MB_OK)
+    else if PersonalDataPresent and (not DeleteUserData) then
+      MsgBox('已保留用户数据与缓存（如有），位置：' + #13#10 + AppDir + #13#10#13#10 +
+        '如以后不再需要，可手动删除该目录。', mbInformation, MB_OK);
+  end;
+end;
