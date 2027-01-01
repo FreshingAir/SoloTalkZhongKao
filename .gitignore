@@ -19,3 +19,7 @@ mpv_dll
 _tools
 .workboddy
 solotalk_settings.json
+
+android/dist/
+android_build/
+

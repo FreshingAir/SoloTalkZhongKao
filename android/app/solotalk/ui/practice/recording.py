@@ -1,0 +1,186 @@
+# -*- coding: utf-8 -*-
+"""录音（Android 版）：用 QtMultimedia QAudioSource 采集，落盘 16bit/16kHz 单声道 wav。
+
+对外行为与桌面版 recording.py 完全一致（同样的录音 mixin 方法、同样的弹窗与返回约定），
+只是把 sounddevice + numpy 换成 mobile.audio.Recorder（纯 Python 字节流）。
+"""
+
+import datetime
+import os
+import wave
+
+from ...config import RECORDINGS_DIR, SAMPLE_RATE
+from ..theme import ICON_WARN, SUB, FluentMessageDialog
+
+
+def has_microphone():
+    """检测是否存在可用的音频输入设备（麦克风）。"""
+    try:
+        from PySide6.QtMultimedia import QMediaDevices
+        dev = QMediaDevices.defaultAudioInput()
+        return (not dev.isNull()) if dev is not None else False
+    except Exception:
+        return False
+
+
+class RecordingMixin:
+    """把麦克风输入累积成 PCM，结束时写成 16bit/16kHz 单声道 wav。"""
+
+    def _prompt_microphone_paused(self, message):
+        """检测不到麦克风时的弹窗：暂停流程，返回 True 表示重试，False 表示退出本次练习。"""
+        dlg = FluentMessageDialog(
+            self, "未检测到麦克风", message,
+            informative="请检查麦克风是否已连接并被系统识别；连接好后点「重试」，或退出本次练习。",
+            icon=ICON_WARN, icon_color="#E6A23C",
+            buttons=(("退出本次练习", "secondary", "exit"),
+                     ("重试", "primary", "retry")),
+            default_key="retry")
+        dlg.exec_()
+        return dlg.clicked_key == "retry"
+
+    def _ensure_microphone(self):
+        """开始练习前检测麦克风；未检测到则弹窗提示并暂停流程，等待用户重试或退出。"""
+        if has_microphone():
+            return True
+        message = "软件检测不到可用的麦克风，已暂停当前流程。"
+        while True:
+            if not self._prompt_microphone_paused(message):
+                return False
+            if has_microphone():
+                return True
+            message = "仍未检测到可用的麦克风，请检查设备连接后重试。"
+
+    def _start_recording(self):
+        """开始录音；检测不到麦克风时弹窗提示并暂停流程。
+
+        返回 True 表示录音已开始；False 表示用户选择退出本次练习，调用方应直接返回。
+        """
+        while True:
+            self._audio_frames = []
+            self._is_recording = True
+            # 进度条分母交给紧接着的 _set_timer() 用真实秒数填
+            self._rec_total = 0.0
+            self._set_recording_foot(True)
+            self._update_skip_label()
+            self._update_nav_buttons()
+
+            rec = None
+            try:
+                from mobile.audio import Recorder
+                rec = Recorder(self)
+                ok, err = rec.start()
+                if not ok:
+                    raise RuntimeError(err or "无法打开录音设备")
+                self._recorder = rec
+                break
+            except Exception as e:
+                print(f"[REC] 无法打开麦克风: {e}")
+                if rec is not None:
+                    try:
+                        rec.stop(silent=True)
+                    except Exception:
+                        pass
+                self._recorder = None
+                self._is_recording = False
+                self.timer.stop()
+                self._set_recording_foot(False)
+                self._update_skip_label()
+                self._update_nav_buttons()
+                if not self._prompt_microphone_paused(
+                        f"无法打开麦克风：{e}\n已暂停当前流程。"):
+                    self.abort_exam()
+                    return False
+
+        if getattr(self, "display_stack", None) is None or \
+                self.display_stack.currentWidget() != getattr(self, "video_container", None):
+            self.sub_label.setText("● 录音中…")
+            self.sub_label.setStyleSheet("color:#C0392B; background:transparent;")
+        return True
+
+    def _stop_recording(self):
+        self._is_recording = False
+        self._set_recording_foot(False)
+        self._update_skip_label()
+        self._update_nav_buttons()
+        rec = getattr(self, "_recorder", None)
+        self._recorder = None
+        if rec is not None:
+            try:
+                pcm = rec.stop()
+                if pcm:
+                    self._audio_frames.append(pcm)
+            except Exception as e:
+                print(f"[REC] 停止录音异常: {e}")
+        if getattr(self, "display_stack", None) is None or \
+                self.display_stack.currentWidget() != getattr(self, "video_container", None):
+            self.sub_label.setText("")
+            self.sub_label.setStyleSheet("color:%s; background:transparent;" % SUB)
+
+    def stop_recording(self):
+        self._stop_recording()
+
+    def _save_recording(self, label):
+        """把当前缓冲写盘，返回文件路径；无音频数据时返回 None。"""
+        package_name = self.pkg.meta.get('name', 'unknown') if self.pkg else 'unknown'
+        safe_name = "".join(c for c in package_name
+                            if c.isalnum() or c in (' ', '-', '_')).rstrip() or "untitled"
+        base_dir = os.path.join(RECORDINGS_DIR, safe_name)
+        os.makedirs(base_dir, exist_ok=True)
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        fname = f"{safe_name}_{label}_{ts}.wav"
+        path = os.path.join(base_dir, fname)
+        raw = b"".join(bytes(x) for x in (self._audio_frames or []) if x)
+        # PCM16 单声道：只保留完整的采样帧
+        raw = raw[:len(raw) // 2 * 2]
+        if raw:
+            with wave.open(path, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(SAMPLE_RATE)
+                wf.writeframes(raw)
+            return path
+        return None
+
+    def _finalize_current_recording(self):
+        """录音中跳过/中途退出时，把当前已录内容保存到对应槽位（无数据则不动原槽位）。"""
+        if not getattr(self, "_is_recording", False):
+            return
+        self._stop_recording()
+        phase = self._current_phase
+        if phase == "partA":
+            path = self._save_recording("PartA")
+            if path:
+                self.session.partA_recording = path
+        elif phase == "partB":
+            moments = getattr(self, "_b_moments", []) or []
+            idx = getattr(self, "_b_step", 0)
+            if 0 <= idx < len(moments):
+                m = moments[idx]
+                t = m.get("t")
+                if t == "secA_q":
+                    seg, q = m.get("seg", 0), m.get("q", 0)
+                    path = self._save_recording(f"PartB_SecA{seg + 1}_Q{q + 1}")
+                    if path:
+                        while len(self.session.partB_secA_recordings) <= seg * 2 + q:
+                            self.session.partB_secA_recordings.append(None)
+                        self.session.partB_secA_recordings[seg * 2 + q] = path
+                elif t == "secB_q":
+                    q = m.get("q", 0)
+                    path = self._save_recording(f"PartB_SecB_Q{q + 1}")
+                    if path:
+                        while len(self.session.partB_secB_recordings) <= q:
+                            self.session.partB_secB_recordings.append(None)
+                        self.session.partB_secB_recordings[q] = path
+        elif phase == "partC":
+            if getattr(self, "_c_step", 0) == 6:
+                path = self._save_recording("PartC_Retelling")
+                if path:
+                    self.session.partC_secA_recording = path
+            elif (getattr(self, "_c_step", 0) >= 7
+                  and getattr(self, "_secB_stage", "") == "record"):
+                idx = getattr(self, "_secB_idx", 0)
+                path = self._save_recording(f"PartC_SecB_Q{idx + 1}")
+                if path:
+                    while len(self.session.partC_secB_recordings) <= idx:
+                        self.session.partC_secB_recordings.append(None)
+                    self.session.partC_secB_recordings[idx] = path
