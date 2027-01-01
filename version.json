@@ -1,10 +1,7 @@
 {
   "desktop": {
-    "version": "2.8",
-    "notes": "2.8：1、修复一些问题。",
-    "url": "https://github.com/FreshingAir/SoloTalkZhongKao/releases",
-    "setup_url": "https://github.com/FreshingAir/SoloTalk/releases/download/v2.8-desktop/SoloTalk_Setup_2.8.exe",
-    "setup_size": 142113962,
-    "setup_sha256": "f916202746246f8345c74eb77d3c98201a34bfe68f2f95ce9cf8caf84f8c2602"
+    "version": "2.8.1",
+    "notes": "2.8.1：除模仿朗读外全部按开放题批改；新增数字读法归一化；卸载时解除 .solo 文件关联并删除桌面图标。",
+    "url": "https://github.com/FreshingAir/SoloTalkZhongKao/releases"
   }
 }

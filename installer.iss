@@ -7,7 +7,7 @@
 ; =====================================================================
 
 #define MyAppName "SoloTalk 中考版"
-#define MyAppVersion "2.8"
+#define MyAppVersion "2.8.1"
 #define MyAppPublisher "SoloTalk"
 #ifndef MyAppExeName
   #define MyAppExeName "SoloTalkZhongKao.exe"

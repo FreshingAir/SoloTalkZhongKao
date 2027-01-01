@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-"""SoloTalk 中考版 2.8 — 单机版听说模考编辑器（广东中考题型）
+"""SoloTalk 中考版 2.8.1 — 单机版听说模考编辑器（广东中考题型）
 
 依赖安装：pip install PyQt5 pyttsx3 sounddevice vosk python-mpv numpy scipy edge-tts
 （edge-tts 为高质量神经语音，需联网；未安装或断网时自动回退系统 SAPI5 语音）

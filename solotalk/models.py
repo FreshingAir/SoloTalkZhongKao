@@ -13,7 +13,7 @@ class SoloPackage:
     def __init__(self):
         self.meta = {
             "name": "Untitled",
-            "version": "2.8",
+            "version": "2.8.1",
             "created": datetime.datetime.now().isoformat(),
             "author": "",
             "anonymous": False,
