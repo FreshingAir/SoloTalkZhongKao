@@ -83,11 +83,136 @@ Filename: "{app}\{#MyAppExeName}"; Description: "立即运行 {#MyAppName}"; Fla
 //
 //  交互卸载：在 Inno 自带确认框之前弹出“卸载选项”对话框，复选框默认不勾选（安全默认）。
 //  静默卸载（/SILENT、/VERYSILENT）：不弹框，默认保留用户数据。
+//
+//  另外，卸载开始时（无论是否删除用户数据）都会显式解除 .solo 文件关联、
+//  删除桌面快捷方式，见下方「卸载时的外壳清理」。
 // =====================================================================
 var
   DeleteUserData: Boolean;
   DataDeleteFailed: Boolean;
   PersonalDataPresent: Boolean;
+
+// =====================================================================
+//  卸载时的外壳清理：解除 .solo 文件关联 + 删除桌面快捷方式
+//
+//  [Registry] / [Icons] 里的条目本应由 Inno 按卸载日志删除，但以下情况会残留：
+//    · 安装后用户在「更多 → 文件关联」里重新关联过（注册表值被程序改写，
+//      与安装日志记录的不一致）；
+//    · 安装时没勾选对应任务，或旧版本/管理员安装写到了 HKLM；
+//    · 桌面快捷方式被改名、或被“打开方式”写进了 FileExts 选择记录。
+//  所以在卸载一开始（usUninstall）显式清理一遍，静默卸载同样生效。
+// =====================================================================
+const
+  ASSOC_PROG_ID = 'SoloTalk.SoloPackage';
+  ASSOC_EXT_KEY = 'Software\Classes\.solo';
+  ASSOC_PROG_KEY = 'Software\Classes\SoloTalk.SoloPackage';
+  ASSOC_FEXT_KEY = 'Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.solo';
+
+// 删除整个注册表项（连同子项）；项不存在视为成功
+function DeleteRegTree(RootKey: Integer; const SubKey: String): Boolean;
+begin
+  Result := True;
+  if not RegKeyExists(RootKey, SubKey) then
+    Exit;
+  if not RegDeleteKeyIncludingSubkeys(RootKey, SubKey) then
+  begin
+    Result := False;
+    Log('[关联] 注册表项删除失败: ' + SubKey);
+  end;
+end;
+
+// 仅当 .solo 默认值仍指向本程序的 ProgID 时才删除，避免误删别的程序的关联；
+// 删完值为空则把 .solo 键本身也删掉，不留空壳键。
+function RemoveSoloExtValue(RootKey: Integer): Boolean;
+var
+  Cur: String;
+begin
+  Result := True;
+  if not RegKeyExists(RootKey, ASSOC_EXT_KEY) then
+    Exit;
+  if RegQueryStringValue(RootKey, ASSOC_EXT_KEY, '', Cur) then
+  begin
+    if CompareText(Cur, ASSOC_PROG_ID) = 0 then
+    begin
+      if not RegDeleteValue(RootKey, ASSOC_EXT_KEY, '') then
+      begin
+        Result := False;
+        Log('[关联] 删除 .solo 默认值失败');
+        Exit;
+      end;
+      Log('[关联] 已删除 .solo 默认值');
+    end
+    else
+      Log('[关联] .solo 已指向其它程序，保留默认值: ' + Cur);
+  end;
+  if Result then
+    RegDeleteKeyIfEmpty(RootKey, ASSOC_EXT_KEY);
+end;
+
+procedure RemoveFileAssociation;
+begin
+  // 当前用户：安装器与程序运行期都写在这里（PrivilegesRequired=lowest，HKA 即 HKCU）
+  if not RemoveSoloExtValue(HKEY_CURRENT_USER) then
+    Log('[关联] 清理 .solo 值未成功');
+  if not DeleteRegTree(HKEY_CURRENT_USER, ASSOC_PROG_KEY) then
+    Log('[关联] 清理 ProgID 未成功');
+  // 资源管理器的「打开方式 / 始终使用此应用」选择记录
+  if not DeleteRegTree(HKEY_CURRENT_USER, ASSOC_FEXT_KEY) then
+    Log('[关联] 清理 FileExts 记录未成功');
+
+  // HKLM：旧版本或管理员安装可能写在这里，普通权限删不掉就跳过
+  RemoveSoloExtValue(HKEY_LOCAL_MACHINE);
+  DeleteRegTree(HKEY_LOCAL_MACHINE, ASSOC_PROG_KEY);
+
+  Log('[关联] .solo 文件关联已解除');
+end;
+
+function DeleteShortcut(const Path: String): Boolean;
+begin
+  Result := True;
+  if not FileExists(Path) then
+    Exit;
+  if DeleteFile(Path) then
+    Log('[图标] 已删除桌面快捷方式: ' + Path)
+  else
+  begin
+    Result := False;
+    Log('[图标] 删除桌面快捷方式失败: ' + Path);
+  end;
+end;
+
+procedure RemoveDesktopIcons;
+var
+  Dir: String;
+begin
+  // 当前用户桌面
+  Dir := '';
+  try
+    Dir := ExpandConstant('{userdesktop}');
+  except
+  end;
+  if Dir = '' then
+    Dir := GetEnv('USERPROFILE') + '\Desktop';
+  DeleteShortcut(Dir + '\{#MyAppName}.lnk');
+
+  // 公共桌面：管理员安装时快捷方式会放到这里
+  Dir := '';
+  try
+    Dir := ExpandConstant('{commondesktop}');
+  except
+  end;
+  if Dir <> '' then
+    DeleteShortcut(Dir + '\{#MyAppName}.lnk');
+
+  // 开始菜单分组（正常情况下由 Inno 删除，这里兜底清掉残留文件夹）
+  Dir := '';
+  try
+    Dir := ExpandConstant('{group}');
+  except
+  end;
+  if (Dir <> '') and DirExists(Dir) then
+    DelTree(Dir, True, True, True);
+end;
 
 // 计算文件或目录（递归）占用的字节数，不存在返回 0
 function PathSize(const Path: String): Int64;
@@ -429,7 +554,13 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   AppDir: String;
 begin
-  if CurUninstallStep = usPostUninstall then
+  if CurUninstallStep = usUninstall then
+  begin
+    // 卸载一开始就解除文件关联、删除桌面图标（与是否删除用户数据无关）
+    RemoveFileAssociation;
+    RemoveDesktopIcons;
+  end
+  else if CurUninstallStep = usPostUninstall then
   begin
     if DeleteUserData then
       DeleteUserDataAndCache;
