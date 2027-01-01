@@ -204,13 +204,17 @@ M: I borrowed two books about animals.
 
 ### 4、批改逻辑对应
 
+除 Part A 模仿朗读外，其余题目一律按**开放题**批改：用 bge-small-en-v1.5 算语义相似度（经 sigmoid 校准到 0~1，缺失模型时回退词面 Jaccard / 关键词覆盖），按「相似度 × 分值」连续给分，多版本参考答案取最贴近的一条。
+
+比较前做**数字读法归一化**：参考答案里的阿拉伯数字先展开成英语读法（`In 1969.` → in nineteen sixty nine、`234,000` → two hundred and thirty four thousand、`1.7` → one point seven、`50%` → fifty percent、`7:30` → seven thirty、`1st` → first），与语音识别输出的英文数字对齐；年份等有多种读法的数字逐个候选取最优。Part A 的 WER 与词面回退同样走这套归一化。
+
 | 题型 | 批改方式 |
 |------|----------|
-| Part A 模仿朗读 | 语音识别 + 文本相似度（word_f1 / containment_score） |
-| Part B 听选信息 | 参考答案精确匹配（三选一） |
-| Part B 回答问题 | 词级 F1 + containment_score |
-| Part C 信息转述 | 多版本范文 + 5 个 key_points 覆盖 |
-| Part C 询问信息 | 词级 F1 + 疑问词一致性 |
+| Part A 模仿朗读 | 语音识别 + 词级编辑距离 WER（accuracy = 1 − WER） |
+| Part B 听选信息 | 开放题：与正确选项语义相似度 × 分值；三选一另做选项判别，答的更像其它选项记 0 |
+| Part B 回答问题 | 开放题：语义相似度 × 分值（多版本参考答案取最优） |
+| Part C 信息转述 | 开放题：逐要点相似度均值 × 分值（逐要点得分在详情页逐条列出） |
+| Part C 询问信息 | 开放题：语义相似度 × 分值（多版本参考答案取最优） |
 
 ### 5、历史记录的使用
 
@@ -229,7 +233,7 @@ solotalk/
 ├─ win_key_blocker.py    模考期间屏蔽 Win / Alt+Tab
 ├─ tts.py                语音合成：edge-tts 优先，失败回退系统 SAPI5
 ├─ asr.py                Vosk 离线识别与模型加载
-├─ scoring.py            Levenshtein WER / Jaccard / 要点覆盖 + 逐条要点得分 + 分数换算
+├─ scoring.py            Levenshtein WER / 开放题逐要点得分 / 语义回退 / 分数换算
 ├─ models.py             SoloPackage（.solo 题目包）与 PracticeSession
 ├─ evaluation.py         一次练习会话的离线批改（多版本答案 / 部分重批 / 进度回调）
 ├─ semantic.py           BGE 语义相似度（sigmoid 校准）

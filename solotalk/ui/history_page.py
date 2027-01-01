@@ -511,11 +511,11 @@ class HistoryPage(QWidget):
             for it in secA:
                 per = 1.0
                 sim = float(it.get('similarity', 0) or 0)
-                pts = 0.0
+                pts = sim
                 if detail.get('partB_secA', {}).get('max'):
                     d = detail['partB_secA']
                     per = d['max'] / max(1, d.get('items', 1))
-                    pts = per if sim >= 0.5 else 0.0
+                    pts = sim * per
                 cv.addWidget(score_row(
                     f"对话 {it.get('seg', '?')} · 问题 {it.get('q', '?')}",
                     pts, per, score_color(pts, per), ACCENT,
@@ -556,7 +556,12 @@ class HistoryPage(QWidget):
             cv = QVBoxLayout(content)
             cv.setContentsMargins(0, 0, 0, 0)
             cv.setSpacing(8)
-            cv.addWidget(self._metric_row("要点覆盖", str(pcA.get('coverage', '0/0')), ""))
+            sim = pcA.get('semantic_sim')
+            try:
+                sim_txt = f"平均匹配度 {float(sim) * 100:.0f}%" if sim is not None else ""
+            except (TypeError, ValueError):
+                sim_txt = ""
+            cv.addWidget(self._metric_row("要点覆盖", str(pcA.get('coverage', '0/0')), sim_txt))
             rec = (pcA.get('recognized') or '').strip()
             cv.addWidget(self._quote(rec or "（未识别到转述内容）"))
             pts = pcA.get('points') or []

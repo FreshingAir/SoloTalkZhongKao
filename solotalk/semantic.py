@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """BGE 语义相似度（可选增强）。
 
-开放题（Part B SecB 回答问题、Part C 转述要点 / 提问）优先用
-bge-small-en-v1.5 计算语义相似度，比词面 Jaccard 更能容忍同义表达；
-模型或依赖缺失时静默回退，原有批改逻辑与分制口径不变。
+除 Part A 模仿朗读外，Part B 听选信息 / 回答问题、Part C 信息转述 / 询问信息
+均按开放题批改，优先用 bge-small-en-v1.5 计算语义相似度，比词面 Jaccard 更能容忍
+同义表达；模型或依赖缺失时静默回退，分制口径不变。
 
 模型放置（exe 同级 / 源码同级 / PyInstaller 的 _internal 下均可）::
 

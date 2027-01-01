@@ -10,7 +10,7 @@
 Vosk 英语模型请下载并解压到本脚本同级目录，或修改 solotalk/config.py 中的 MODEL_PATH。
 
 题型：Part A 模仿朗读 / Part B 听选+回答 / Part C 信息转述+询问
-评分：Levenshtein WER / Jaccard / keyword_coverage
+评分：Part A 模仿朗读 Levenshtein WER；其余题目按开放题批改（语义相似度连续给分）
 分制：30分制 / 25分制，由编辑模式指定并随 .solo 包保存
 
 本文件只做三件事：初始化运行环境、创建 QApplication、显示主窗口。

@@ -1,11 +1,16 @@
 # -*- coding: utf-8 -*-
 """对一次练习会话做离线批改。
 
-Part A      ：Levenshtein WER
-Part B SecA ：Jaccard 与正确选项文本比对（听选信息，三选一）
-Part B SecB ：BGE 语义相似度；模型缺失时回退 Jaccard
-Part C SecA ：关键短语覆盖；有 BGE 时按语义命中要点
-Part C SecB ：BGE 语义相似度；模型缺失时回退 Jaccard
+批改口径：除 Part A 模仿朗读外，其余题目一律按开放题批改（语义相似度、连续给分）。
+
+Part A      ：Levenshtein WER（模仿朗读，唯一保留词面口径的篇目）
+Part B SecA ：开放题——与正确选项（含多参考答案）的语义相似度；
+              三选一另做选项判别，学生答的更像其它选项时记 0
+Part B SecB ：开放题——BGE 语义相似度，多参考答案取最优
+Part C SecA ：开放题——逐要点语义相似度均值
+Part C SecB ：开放题——BGE 语义相似度，多参考答案取最优
+BGE 模型缺失时统一回退 Jaccard / 关键词覆盖。
+比较前做数字读法归一化（In 1969. → in nineteen sixty nine），见 scoring.number_read_*。
 
 支持：
   - 多版本参考答案（hidden_answers 列表，逐条算相似度取最大值）；
@@ -15,8 +20,9 @@ Part C SecB ：BGE 语义相似度；模型缺失时回退 Jaccard
 
 from .asr import recognize_audio_file
 from .scoring import (is_failed_recognition, jaccard_similarity,
-                      keyword_coverage, levenshtein_wer, partC_point_scores)
-from .semantic import embedding_cosine_similarity, get_bge_model
+                      keyword_coverage, levenshtein_wer, number_read_primary,
+                      number_read_variants, partC_point_scores)
+from .semantic import KEY_POINT_THRESHOLD, embedding_cosine_similarity, get_bge_model
 
 
 def _answer_refs(item):
@@ -40,25 +46,59 @@ def _answer_refs(item):
 
 
 def _ref_similarity(refs, hyp, bge):
-    """多条标准答案 → 逐条算相似度取最大值（最贴近的那条算分）。"""
+    """多条标准答案 → 逐条算相似度取最大值（最贴近的那条算分）。
+
+    比较前做数字读法归一化：参考答案里的阿拉伯数字展开成英语读法
+    （In 1969. → in nineteen sixty nine），与 Vosk 识别出的英文数字对齐；
+    年份等有多种读法时逐个候选比较取最高。
+    """
     if is_failed_recognition(hyp):
         return 0.0
     if not refs:
         return jaccard_similarity("", hyp)
+    hyp_norm = number_read_primary(hyp)
     best = 0.0
     for ref in refs:
-        if bge and hyp.strip() and ref.strip():
-            s = embedding_cosine_similarity(ref, hyp, bge)
-        else:
-            s = jaccard_similarity(ref, hyp)
-        if s > best:
-            best = s
+        for ref_text in number_read_variants(ref):
+            if bge and hyp_norm.strip() and ref_text.strip():
+                try:
+                    s = embedding_cosine_similarity(ref_text, hyp_norm, bge)
+                except Exception as e:
+                    print(f"[BGE] 相似度计算失败，回退 Jaccard: {e}")
+                    s = jaccard_similarity(ref_text, hyp_norm)
+            else:
+                s = jaccard_similarity(ref_text, hyp_norm)
+            if s > best:
+                best = s
     return best
 
 
 def _similarity(ref, hyp, bge):
     """单参考答案相似度：有 BGE 用语义相似度，否则回退 Jaccard。"""
     return _ref_similarity([ref] if (ref or "").strip() else [], hyp, bge)
+
+
+def _secA_similarity(q, hyp, bge):
+    """听选信息按开放题批改：与正确选项（含多参考答案）相似度取最高。
+
+    三选一的选项往往很短（Three. / Two.），语义模型对这类只差一个词的短句也会给出
+    很高的相似度（实测 Three. 与 Two. 相似度就有 0.94），只看相似度会把错选项也算成高分。
+    因此再和其它选项比一遍：学生答的更像别的选项即为答错，记 0 分。
+    """
+    sim = _ref_similarity(_answer_refs(q), hyp, bge)
+    if sim <= 0.0:
+        return sim
+    correct = str(q.get("correct_option_text") or "").strip()
+    others = []
+    for opt in (q.get("options") or []):
+        opt = str(opt or "").strip()
+        if opt and opt != correct:
+            others.append(opt)
+    if correct and others:
+        wrong_sim = max(_ref_similarity([opt], hyp, bge) for opt in others)
+        if wrong_sim > sim:
+            return 0.0
+    return sim
 
 
 def evaluate_recordings(session, pkg, vosk_model, existing_eval=None, selection=None,
@@ -108,7 +148,7 @@ def evaluate_recordings(session, pkg, vosk_model, existing_eval=None, selection=
         else:
             eval_result['partA'] = {'recognized': '', 'wer': 1.0, 'accuracy': 0.0}
 
-    # Part B SecA（听选信息：与正确选项词面比对，保持原判定口径）
+    # Part B SecA（听选信息：按开放题批改，语义相似度；三选一另做选项判别）
     old_a = eval_result.get('partB_secA', [])
     new_a = []
     rec_idx = 0
@@ -118,13 +158,12 @@ def evaluate_recordings(session, pkg, vosk_model, existing_eval=None, selection=
                 if rec_idx < len(session.partB_secA_recordings):
                     rec = session.partB_secA_recordings[rec_idx]
                     hyp = recognize_audio_file(rec, vosk_model) if rec else ""
-                    correct_text = q.get("correct_option_text", "")
-                    sim = _ref_similarity(_answer_refs(q), hyp, None) if hyp else 0.0
-                    if not correct_text and hyp and q.get("hidden_answers"):
-                        correct_text = str(q["hidden_answers"][0])
+                    refs = _answer_refs(q)
+                    correct_text = q.get("correct_option_text", "") or (refs[0] if refs else "")
+                    sim = _secA_similarity(q, hyp, bge) if hyp else 0.0
                     new_a.append({"seg": seg_idx + 1, "q": q_idx + 1,
                                   "recognized": hyp, "correct": correct_text,
-                                  "similarity": sim})
+                                  "corrects": refs, "similarity": sim})
                 else:
                     new_a.append({"seg": seg_idx + 1, "q": q_idx + 1,
                                   "recognized": "", "correct": "",
@@ -158,7 +197,7 @@ def evaluate_recordings(session, pkg, vosk_model, existing_eval=None, selection=
                          {"q": i + 1, "recognized": "", "correct": "", "similarity": 0.0})
     eval_result['partB_secB'] = new_b
 
-    # Part C SecA（信息转述：逐条要点得分，有 BGE 时按语义命中）
+    # Part C SecA（信息转述：开放题，逐要点语义相似度）
     if _all or selection.get('partC_secA'):
         _tick("Part C 信息转述")
         ref_points = pkg.partC_secA.get("hidden_answer_points", "")
@@ -170,7 +209,7 @@ def evaluate_recordings(session, pkg, vosk_model, existing_eval=None, selection=
                 scores, used_sem = partC_point_scores(hyp, ref_points, bge)
             if scores:
                 total = len(scores)
-                found = sum(1 for s in scores if s >= 0.80)
+                found = sum(1 for s in scores if s >= KEY_POINT_THRESHOLD)
                 matching = sum(scores) / total
                 eval_result['partC_secA'] = {'recognized': hyp,
                                               'coverage': f"{found}/{total}",
