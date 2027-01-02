@@ -1,0 +1,35 @@
+[app]
+title = SoloTalk
+package.name = solotalk
+package.domain = org.solotalk
+source.dir = .
+source.include_exts = py,zip,mp3,solo,ico,jpg,jpeg,png
+source.exclude_dirs = deployment,android_libs,jars,java,bin,.buildozer,__pycache__,tests,prebuilt,.qt_trim_backup
+version = 2.8.1
+requirements = python3,shiboken6,PySide6
+orientation = portrait
+osx.kivy_version = 2.2.0
+fullscreen = 0
+android.archs = arm64-v8a
+android.allow_backup = True
+android.skip_update = True
+android.ndk_path = @ANDROID_NDK@
+android.sdk_path = @ANDROID_SDK@
+android.api = 35
+android.minapi = 28
+android.ndk_api = 28
+android.accept_sdk_license = True
+android.no-byte-compile-python = True
+p4a.bootstrap = qt
+p4a.local_recipes = @BUILD_DIR@/deployment/recipes
+p4a.branch = master
+p4a.commit = 58d21141f17c889bf8585f5665921d72028f8831
+android.permissions = android.permission.RECORD_AUDIO, android.permission.INTERNET
+android.add_jars = @BUILD_DIR@/jars/Qt6AndroidBindings.jar,@BUILD_DIR@/jars/Qt6Android.jar,@BUILD_DIR@/jars/Qt6AndroidMultimedia.jar,@BUILD_DIR@/jars/ort_classes.jar,@BUILD_DIR@/jars/solotalk_bridge.jar
+p4a.extra_args = --qt-libs=Core,Gui,Widgets,Multimedia,Svg,TextToSpeech --load-local-libs=plugins_platforms_qtforandroid,plugins_multimedia_androidmediaplugin,plugins_imageformats_qjpeg,plugins_imageformats_qsvg,plugins_imageformats_qico,plugins_iconengines_qsvgicon,plugins_texttospeech_qttexttospeech_android --init-classes=
+icon.filename = @BUILD_DIR@/icon.ico
+
+[buildozer]
+log_level = 2
+warn_on_root = 1
+bin_dir = @BUILD_DIR@
